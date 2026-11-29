@@ -26,6 +26,9 @@ HIST_EVERY_S="${HIST_EVERY_S:-3600}"
 SCAN_ROOTS="${SCAN_ROOTS:-/}"
 CARGO_MIN_BYTES="${CARGO_MIN_BYTES:-2000000000}"
 CHURN_EXCLUDE="${CHURN_EXCLUDE:-/mnt/wsl/churn}"
+# Code disk (MDTWII disk move 2026-11-29): builds and the npm cache. A symlink from / into it (~/.npm,
+# /mnt/wsl/build/cargo-target) resolves there and is not a root-disk build.
+CODE_EXCLUDE="${CODE_EXCLUDE:-/mnt/wsl/code}"
 SCAN_EVERY_S="${SCAN_EVERY_S:-21600}"
 GB=1073741824  # GiB: the unit df -h shows, so thresholds match what the user sees
 mkdir -p "$STATE"
@@ -85,13 +88,13 @@ do_scan() {
     local tmp="$CACHE.tmp"; echo "$NOW" > "$tmp"
     {
         for r in $SCAN_ROOTS; do
-            find "$r" -xdev \( -path /mnt -o -path /proc -o -path /sys -o -path /dev -o -path /run -o -path /snap -o -path "$CHURN_EXCLUDE" \) -prune -o \
+            find "$r" -xdev \( -path /mnt -o -path /proc -o -path /sys -o -path /dev -o -path /run -o -path /snap -o -path "$CHURN_EXCLUDE" -o -path "$CODE_EXCLUDE" \) -prune -o \
                 \( -name CACHEDIR.TAG -type f -printf '%h\n' \) -o \
                 \( -name .fingerprint -type d -path '*/debug/.fingerprint' -printf '%h/..\n' \) 2>/dev/null
         done
     } | while IFS= read -r d; do
         d=$(cd -P "$d" 2>/dev/null && pwd -P) || continue
-        case "$d" in "$CHURN_EXCLUDE"|"$CHURN_EXCLUDE"/*) continue ;; esac
+        case "$d" in "$CHURN_EXCLUDE"|"$CHURN_EXCLUDE"/*|"$CODE_EXCLUDE"|"$CODE_EXCLUDE"/*) continue ;; esac
         echo "$d"
     done | sort -u | while IFS= read -r d; do
         sz=$(du -sxb "$d" 2>/dev/null | awk '{print $1}')
