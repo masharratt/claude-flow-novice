@@ -21,6 +21,9 @@ if [ ! -f "$STATUSLINE" ]; then
   exit 0
 fi
 
+# The name cache (below) is off for the lookup cases so each case sees its own fixture.
+export CFN_STATUSLINE_CACHE_TTL=0
+
 FIXTURE_SID="7cf99c7a-64e8-48de-871a-0e3b7a1b116f"
 FIXTURE_NAME="claude-flow-novice-b4"
 
@@ -70,5 +73,50 @@ cat > "$FAKE_MB" <<'EOF2'
 EOF2
 out="$(printf '{"session_id":"%s"}\n' "$FIXTURE_SID" | CFN_FAKE_NAME="$FIXTURE_NAME" CFN_SESSIONS_DIR="$FIXTURE_DIR" CFN_MAILBOX_SH="$FAKE_MB" MAILBOX_CONFIG="$CFG" bash "$STATUSLINE" 2>/dev/null)"
 assert_equals "1" "$(printf '%s' "$out" | grep -o "$FIXTURE_NAME" | wc -l | tr -d ' ')" "address equal to registry name is shown once"
+
+# --- Load: anthropics/claude-code#34092, desktop crashes 2026-11-29 23:11 + 2026-11-30 06:36 ---
+# The status line runs on every refresh. It started ~10 jq processes plus a mailbox lookup
+# (itself a bash + helpers) per refresh; with a 1 GB transcript open the slice hit its task
+# limit and every session aborted. Input is now parsed by one jq, and the resolved name is
+# cached per session for CFN_STATUSLINE_CACHE_TTL seconds.
+SHIM="$FIXTURE_DIR/shim"; mkdir -p "$SHIM"
+REAL_JQ="$(command -v jq)"
+JQ_COUNT="$FIXTURE_DIR/jq-count"
+cat > "$SHIM/jq" <<EOF2
+#!/usr/bin/env bash
+echo x >> "$JQ_COUNT"
+exec "$REAL_JQ" "\$@"
+EOF2
+chmod +x "$SHIM/jq"
+FULL_INPUT='{"session_id":"'"$FIXTURE_SID"'","cwd":"'"$HOME"'","model":{"id":"claude-opus-5-5"},"context_window":{"context_window_size":200000,"used_percentage":12},"cost":{"total_lines_added":3,"total_lines_removed":1,"total_duration_ms":125000},"workspace":{"project_dir":"'"$HOME"'"}}'
+: > "$JQ_COUNT"
+out="$(printf '%s\n' "$FULL_INPUT" | PATH="$SHIM:$PATH" CFN_SESSIONS_DIR="$EMPTY_DIR" MAILBOX_CONFIG=/nonexistent bash "$STATUSLINE" 2>/dev/null)"
+jq_runs=$(wc -l < "$JQ_COUNT" | tr -d ' ')
+assert_equals "1" "$jq_runs" "one jq per refresh for the whole input (was ~10)"
+assert_contains "$out" "Opus5.5" "full input: model still shown"
+assert_contains "$out" "ctx:12%" "full input: context still shown"
+assert_contains "$out" "+3/-1" "full input: diff stats still shown"
+assert_contains "$out" "2m" "full input: duration still shown"
+
+# Name cache: the mailbox lookup runs once per TTL, not every refresh.
+CACHE="$FIXTURE_DIR/cache"
+MB_COUNT="$FIXTURE_DIR/mb-count"; : > "$MB_COUNT"
+cat > "$FAKE_MB" <<EOF2
+#!/usr/bin/env bash
+echo x >> "$MB_COUNT"
+[ "\$1" = whoami ] && echo "\$CFN_FAKE_NAME"
+EOF2
+cached_out() {
+  printf '{"session_id":"%s","cwd":"%s"}\n' "$FIXTURE_SID" "$HOME" \
+    | CFN_FAKE_NAME="$1" CFN_STATUSLINE_CACHE_TTL="$2" CFN_STATUSLINE_CACHE_DIR="$CACHE" \
+      CFN_SESSIONS_DIR="$FIXTURE_DIR" CFN_MAILBOX_SH="$FAKE_MB" MAILBOX_CONFIG="$CFG" bash "$STATUSLINE" 2>/dev/null
+}
+out="$(cached_out first-name 300)"
+assert_contains "$out" "first-name" "cache: first refresh resolves the name"
+out="$(cached_out second-name 300)"
+assert_contains "$out" "first-name" "cache: second refresh inside TTL reuses the cached name"
+assert_equals "1" "$(wc -l < "$MB_COUNT" | tr -d ' ')" "cache: mailbox lookup ran once for two refreshes"
+out="$(cached_out third-name 0)"
+assert_contains "$out" "third-name" "cache: TTL 0 always looks the name up"
 
 print_test_summary
