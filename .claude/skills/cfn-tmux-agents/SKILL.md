@@ -115,7 +115,7 @@ Subcommands and flags:
 
 | Command | Args | Notes |
 |---|---|---|
-| `spawn` | `NAME` | `--engine claude-sub\|glm\|glm-open\|codex\|codex-render`, `--model M`, `--cwd DIR` (default git toplevel), `--prompt TEXT` or `--prompt-file F`, `--socket S`, `--trust-timeout S`, `--banner-timeout S`, `--dry-run`, `--bin`/`--args`/`--banner-regex` (custom engine; for `glm`/`glm-open` a `--bin` other than `zai-fence.sh` replaces only the program inside the fence, so `--engine glm --bin claude` runs `zai-fence.sh claude --model ...`; glm never runs unfenced; a `--bin` named `zai-fence.sh` must be the installed wrapper (realpath match) or spawn refuses with 66) |
+| `spawn` | `NAME` | `--engine claude-sub\|glm\|glm-open\|glm-full\|codex\|codex-render`, `--model M`, `--cwd DIR` (default git toplevel), `--prompt TEXT` or `--prompt-file F`, `--socket S`, `--trust-timeout S`, `--banner-timeout S`, `--dry-run`, `--bin`/`--args`/`--banner-regex` (custom engine; for `glm`/`glm-open` a `--bin` other than `zai-fence.sh` replaces only the program inside the fence, so `--engine glm --bin claude` runs `zai-fence.sh claude --model ...`; glm never runs unfenced; a `--bin` named `zai-fence.sh` must be the installed wrapper (realpath match) or spawn refuses with 66) |
 | `send` | `NAME TEXT...` | follow-up: literal text, 1s, separate Enter |
 | `status` | `[NAME]` | alive/DEAD + last lines; all sessions when NAME omitted |
 | `capture` | `NAME` | `--lines N` (default 40) |
@@ -166,6 +166,22 @@ spawn waits up to `TMUX_AGENTS_FENCE_TIMEOUT` (900s) for the banner. A `.git`
 under the root or a listed folder that is neither a git pointer (`gitdir:` line) nor
 a repository (e.g. uv's `.uvcache/sdists-v9/.git`) is hidden read-only inside the
 fence with one "zai-fence: masked" note; it no longer refuses the launch.
+
+### glm-full: unfenced GLM, opt-in only (2026-11-29)
+
+`--engine glm-full` runs `claude --model glm-5.3-flash --permission-mode bypassPermissions` against z.ai with
+NO `zai-fence.sh` and Claude's Bash sandbox off (user ruling, relayed by the MDTWII master). It is never
+the default. Kept: glm's token mechanism (silent prompt, private launch file; never on argv, send-keys or
+dry-run output), glm's env scrub list, the Edit/Write deny list (repo `.git` hooks/config, Claude
+settings/hooks, `~/.claude`, `~/.ssh`, shell dotfiles), `MAILBOX_SESSION=<lane>`, the `safe-bin` rm guard
+first on PATH, and a worker outbox. `--model` passes through (e.g. `glm-5.4`). A `--bin` must be named
+`claude` (anything else would lose the deny list: exit 66). The row is derived in `lib/engines.sh` from
+the shared `glm` row, so it is local to this skill (cfn-fleet does not offer it). Plain `glm` is unchanged
+and still never runs unfenced.
+
+**Risk: an unfenced lane can read any secret this user can read (keys, `.env` files, credentials) and
+reach any network host, so pick it only for trusted work that the fence blocks.** Spawn prints a WARN
+saying so. Test: `tests/test-glm-full.sh`.
 
 Registry: the SHARED `~/.claude/cfn-config/engines.env`, the same single
 source of truth cfn-fleet reads (via its `templates/engines.env` symlink), so
@@ -311,6 +327,7 @@ $HOME/.claude/skills/cfn-tmux-agents/tests/test-agents.sh
 $HOME/.claude/skills/cfn-tmux-agents/tests/test-spawn-path.sh
 $HOME/.claude/skills/cfn-tmux-agents/tests/test-cargo-target.sh
 $HOME/.claude/skills/cfn-tmux-agents/tests/test-lane-sockets.sh
+$HOME/.claude/skills/cfn-tmux-agents/tests/test-glm-full.sh
 ```
 
 97 assertions (81 + 16) against fake engine binaries (`tests/fake-engine.sh`,

@@ -13,12 +13,37 @@ if [ ! -f "$_TA_ENGINES_FILE" ]; then
 fi
 _TA_ENGINES=$(grep -vE '^[[:space:]]*(#|$)' "$_TA_ENGINES_FILE")
 
+# glm-full (2026-11-29, user ruling relayed by MDTWII master): glm WITHOUT the
+# zai-fence.sh wrapper, opt-in only (--engine glm-full, never a default).
+# Derived here from the shared glm row so it keeps glm's z.ai env (set), scrub
+# list (unset), trust keys and banner, and can never drift from them: bin is
+# the program glm's fence would run (first word of glm's args), args the rest.
+# Local to this skill on purpose: cfn-fleet reads the same shared registry and
+# has no glm-full handling (deny list, sandbox-off, warning). cmd_spawn turns
+# Claude's Bash sandbox off for it and keeps the Edit/Write deny list.
+_ta_glm_full_row() {
+  local row
+  row=$(printf '%s\n' "$_TA_ENGINES" | grep -E '^glm \| ' | head -n 1) || return 0
+  [ -n "$row" ] || return 0
+  awk -F' [|] ' '{
+    n = split($3, a, " "); prog = a[1]; rest = ""
+    for (i = 2; i <= n; i++) rest = rest (i > 2 ? " " : "") a[i]
+    out = "glm-full | " prog " | " rest
+    for (i = 4; i <= NF; i++) out = out " | " $i
+    print out
+  }' <<< "$row"
+}
+_TA_GLM_FULL_ROW=$(_ta_glm_full_row)
+# _TA_ENGINES stays byte-equal to the shared file (test 0b); lookups use this.
+_TA_ENGINES_ALL="$_TA_ENGINES"
+[ -z "$_TA_GLM_FULL_ROW" ] || _TA_ENGINES_ALL+=$'\n'"$_TA_GLM_FULL_ROW"
+
 # _ta_engine_row ENGINE — the raw registry line, rc 1 if unknown.
 _ta_engine_row() {
   local row
   while IFS= read -r row; do
     [ "${row%% | *}" = "$1" ] && { printf '%s\n' "$row"; return 0; }
-  done <<< "$_TA_ENGINES"
+  done <<< "$_TA_ENGINES_ALL"
   return 1
 }
 
@@ -39,7 +64,7 @@ _ta_engine_field() {
 
 # _ta_engine_list — one name per line.
 _ta_engine_list() {
-  printf '%s\n' "$_TA_ENGINES" | sed -e 's/ .*//'
+  printf '%s\n' "$_TA_ENGINES_ALL" | sed -e 's/ .*//'
 }
 
 # _ta_engine_resolve_set ENGINE — resolve the set field's NAME=$SOURCE_VAR

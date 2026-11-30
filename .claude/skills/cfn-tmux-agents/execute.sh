@@ -51,7 +51,7 @@ _ta_usage() {
 Usage: execute.sh <command> [options]
 
 Commands:
-  spawn NAME [--engine claude|claude-sub|glm|glm-open|codex] [--model M] [--cwd DIR]
+  spawn NAME [--engine claude|claude-sub|glm|glm-open|glm-full|codex] [--model M] [--cwd DIR]
         [--prompt TEXT | --prompt-file PATH] [--dry-run] [--no-sandbox]
         [--bin PATH] [--args STR] [--banner-regex RE]
         [--trust-timeout S] [--banner-timeout S]
@@ -72,6 +72,9 @@ Engines (default claude-sub):
               runs inside zai-fence.sh, confined to its project
   glm-open    glm plus extra read+write folders listed in the project's
               committed .claude/glm-open-dirs; refused (66) without it
+  glm-full    opt-in only: glm WITHOUT zai-fence.sh and with Claude's Bash
+              sandbox off; keeps the Edit/Write deny list, MAILBOX_SESSION
+              and the rm guard. It can read secrets and reach the network
   codex       codex --sandbox workspace-write --ask-for-approval never
               (unsets OPENAI_API_KEY: ChatGPT-plan billing; requires a
               literal codex=true line in the target project's CLAUDE.md)
@@ -188,6 +191,12 @@ cmd_spawn() {
   bin_kind=$(basename "$bin")
   [ "$bin_kind" = "zai-fence.sh" ] && bin_kind=$(basename "${words[0]:-x}")
   trust_re=$(_ta_trust_re "$bin_kind")
+  # glm-full runs claude itself, unfenced: any other --bin (a fence, a wrapper,
+  # another program) would lose the claude --settings that carry its
+  # Edit/Write deny list, so refuse it. Plain glm is never touched here.
+  if [ "$engine" = glm-full ] && [ "$bin_kind" != claude ]; then
+    _ta_die 66 "spawn: engine glm-full runs claude only (got --bin '$bin'); use engine glm for a fenced lane"
+  fi
 
   if [ -n "$model" ]; then
     local -a keep=()
@@ -258,6 +267,12 @@ cmd_spawn() {
     _ta_sandbox_extra_allow
     if [ "$fenced" = 1 ]; then
       _TA_SBX_ON=0
+    elif [ "$engine" = glm-full ]; then
+      # Opt-in unfenced z.ai lane (user ruling 2026-11-29): no zai-fence and
+      # Claude's Bash sandbox off; only the Edit/Write deny list fences it.
+      echo "WARN spawn: $name runs engine glm-full: z.ai claude WITHOUT zai-fence and with the Bash sandbox off; it can read secrets on this machine and reach the network (only the Edit/Write deny list fences it)" >&2
+      _TA_SBX_ON=0
+      outbox=$(_ta_sandbox_outbox "$TA_SOCK" "$name")
     else
       _ta_sandbox_gate "$name" "$dry_run" "$sandbox_off"
       outbox=$(_ta_sandbox_outbox "$TA_SOCK" "$name")
@@ -363,6 +378,7 @@ cmd_spawn() {
     cfn_spawn_env_secret_notes "$set_raw"
     [ -z "$outbox" ] || echo "# claude worker sandbox $([ "$_TA_SBX_ON" = 1 ] && echo on || echo OFF); outbox $outbox (mkdir -m 700 it; the pane needs TMUX_AGENTS_OUTBOX=$outbox)"
     [ -z "$sbx_q" ] || [ "$fenced" = 0 ] || echo "# claude worker inside zai-fence: Claude's Bash sandbox off (the fence confines it), Edit/Write deny rules on, no outbox"
+    [ "$engine" != glm-full ] || echo "# glm-full: z.ai claude with NO zai-fence and Claude's Bash sandbox off; Edit/Write deny rules on"
     echo "tmux -L $TA_SOCK new-session -d -s $name -c $cwd$(cfn_spawn_env_literal_flags "$set_raw")"
     # \" so the double-quoted line stays copy-pasteable with the settings JSON in it
     echo "tmux -L $TA_SOCK send-keys -t $name -l \"$(cfn_spawn_env_secret_prompt "$set_raw")${pane_cmd//\"/\\\"}\""
@@ -515,6 +531,7 @@ cmd_spawn() {
   local sbx_note=""
   [ -z "$outbox" ] || sbx_note=" sandbox=$([ "$_TA_SBX_ON" = 1 ] && echo on || echo OFF) outbox=$outbox"
   [ -z "$sbx_q" ] || [ "$fenced" = 0 ] || sbx_note=" sandbox=fence"
+  [ "$engine" != glm-full ] || sbx_note+=" fence=none"
   echo "spawned $name engine=$engine cwd=$cwd$sbx_note banner=\"$banner_line\""
 
   if [ -n "$prompt_file" ]; then
