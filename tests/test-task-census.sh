@@ -16,8 +16,11 @@ source "$REPO_ROOT/tests/test-utils.sh"
 CENSUS="$REPO_ROOT/.claude/cfn-scripts/desktop-procs/task-census.sh"
 BASH_BIN="$(command -v bash)"
 
-T="$(mktemp -d)"
-trap 'rm -rf "$T"' EXIT
+# shellcheck source=/dev/null
+source "$REPO_ROOT/.claude/cfn-scripts/lib/safe-rm.sh"
+T=$(mktemp -d "${TMPDIR:-/tmp}/census.XXXXXX") || exit 1
+T=$(cd -P "$T" && pwd -P)
+trap 'cfn_safe_rm_tmp "$T"' EXIT
 
 mkproc() {  # mkproc PID COMM STATE PPID THREADS
   mkdir -p "$T/proc/$1"
