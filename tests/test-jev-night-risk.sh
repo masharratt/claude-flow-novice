@@ -5,8 +5,8 @@
 #                        decision_id, non-blocking on key/API failure, choices
 #                        never on stdout
 #   night-mode.sh        render loop calls the scorer per item with
-#                        `timeout 5 ... || true`; report text is byte-identical
-#                        to a no-scorer render; sections and order unchanged
+#                        `timeout 5 ... || true`; scores >= the cutoff move an
+#                        auto-decided row into the important file (2026-11-30)
 #
 # curl is stubbed on PATH (fleet dashboard idiom per test-jev-vote-triage.sh):
 # argv logged to JEV_CURL_LOG (the --data-binary body is visible in argv),
@@ -158,7 +158,8 @@ run_render() {
     # $HOME/.claude/skills/... (reverse-symlink layout), which does not exist
     # on a CI runner. Without this the render silently skips the scorer.
     env HOME="$FAKE_ROOT" CFN_DATA_DIR="$WIRE_DATA" \
-        bash "$NM" report --since 2026-09-19 2>"$TEST_TMP/render-err.txt"
+        CFN_NIGHT_ROUTINE_DIR="$TEST_TMP/routine" \
+        bash "$NM" report --full --since 2026-09-19 2>"$TEST_TMP/render-err.txt"
 }
 
 # restore the full-answer body for the render, scorer present and executable
@@ -181,23 +182,21 @@ L1=$(jq -r 'select(.decision_id == "D1") | "\(.type)|\(.slug)|\(.score)|\(.proje
 assert_equals "risk|night-2026-09-19|2|$REPO_NAME" "$L1" "D1 line: type/slug/score/project"
 assert_contains "$(cat "$WIRE_LOG" 2>/dev/null)" '"decision_id":"D2"' "D2 also scored"
 
-# report text byte-identical to a no-scorer render (generated timestamp masked)
-RPT_A="$TEST_TMP/report-a.txt"
-RPT_B="$TEST_TMP/report-b.txt"
-mask_generated() { sed 's/generated: .*/generated: X/' "$1"; }
-printf '%s\n' '{"answers":{"D1":{"type":"score","score":2,"confidence":0.8,"probabilities":{}},"D2":{"type":"score","score":0,"confidence":0.9,"probabilities":{}}},"usage":{"input_tokens":99}}' > "$BODY_FILE"
-run_render > "$RPT_A"
-chmod -x "$FAKE_ROOT/.claude/skills/cfn-night-mode/jev-night-risk.sh"
-run_render > "$RPT_B"
-chmod +x "$FAKE_ROOT/.claude/skills/cfn-night-mode/jev-night-risk.sh"
-assert_equals "$(mask_generated "$RPT_A")" "$(mask_generated "$RPT_B")" \
-    "report text byte-identical with and without the scorer (generated ts masked)"
+# Jev now decides placement (user 2026-11-30): blocking D1 is always important; accepted D2
+# scored 0 stays in the routine file; scorer status lines never reach stdout.
+IMP_FILE="$NIGHT_DIR/.night-mode-report-important.txt"
+SUM_OUT=$(env HOME="$FAKE_ROOT" CFN_DATA_DIR="$WIRE_DATA" CFN_NIGHT_ROUTINE_DIR="$TEST_TMP/routine" \
+    bash "$NM" report --since 2026-09-19 2>&1)
+assert_contains "$(cat "$IMP_FILE" 2>/dev/null)" "Defer risky migration" "blocking row in the important file"
+assert_not_contains "$(cat "$IMP_FILE" 2>/dev/null)" "ORM pick" "accepted row Jev scored 0 is not important"
+ROUTINE_TXT=$(cat "$TEST_TMP"/routine/night-mode-routine-*.txt 2>/dev/null)
+assert_contains "$ROUTINE_TXT" "ORM pick -> Drizzle on the existing pool   (jev=0)" "scored-0 row in the routine file with its score"
+assert_not_contains "$SUM_OUT" "jev-night-risk:" "scorer status lines stay out of the report output"
 
-# wiring shape: one insertion, the plan row-3 shape (the $HOME path appears
-# twice by design: the -x guard and the timeout-wrapped call)
+# wiring shape: the scorer path is defined once and called once, bounded and fire-and-forget
 WIRE_GREP=$(grep -c 'jev-night-risk\.sh' "$NM" || true)
-assert_equals "2" "$WIRE_GREP" "night-mode.sh: one insertion (guard + call), exactly once each"
-INSERTION=$(grep -A2 'jev-night-risk' "$NM")
+assert_equals "1" "$WIRE_GREP" "night-mode.sh: scorer path defined exactly once"
+INSERTION=$(grep -A2 'timeout 5 "$JEV_SCORER"' "$NM")
 assert_contains "$INSERTION" "timeout 5" "insertion bounded by timeout 5"
 assert_contains "$INSERTION" '--decision-id "$did"' "insertion passes the decision id"
 assert_contains "$INSERTION" '--slug "$slug"' "insertion passes the slug"

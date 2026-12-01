@@ -14,7 +14,9 @@ bash "$HOME/.claude/skills/cfn-night-mode/night-mode.sh" ${ARGUMENTS:-status}
 
 No arguments means `status`.
 
-Relay the script's output VERBATIM. Never paraphrase, summarize, or reformat what it prints. Status output and the morning report are audit documents: their structure (NEEDS ACTION cards, AUTO-DECIDED lines, accountability counts, git evidence) is part of the contract, and a paraphrased report defeats its purpose.
+Relay the script's output VERBATIM. It is short by design: for `off` and `report` it is a summary (counts, the important file path, the routine file path, the acknowledge command), never the full row list.
+
+For `off` and `report`, then Read the important file named on the `important (read this):` line and tell the user, in plain English, which items actually need them and why. Jev's cutoff is deliberately generous (score >= 1.0), so judge each flagged item yourself rather than repeating the list. Do not read or relay the routine file unless the user asks; it holds auto-decisions Jev scored low and the commit list. Never retype the report rows into chat: the files are the audit record.
 
 If the script exits non-zero (failed checks, unknown subcommand), still relay its output verbatim before diagnosing.
 

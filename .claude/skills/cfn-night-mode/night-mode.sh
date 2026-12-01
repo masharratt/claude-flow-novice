@@ -38,6 +38,19 @@ MAX_DAYS=3660   # cfn: crude bound on flag-left-on-for-months walk, revisit if a
 
 ACK_CMD="bash $HOME/.claude/skills/cfn-night-mode/night-mode.sh report --ack"
 
+# Important / routine split. stdout carries only a summary; rows needing a human go to the
+# important file (the session reads it), the rest to a routine temp file. The report used to
+# print every row and /night-mode relayed it verbatim: 108 rows into chat on 2026-11-30.
+# Held-for-human (blocking) and open proposals are always important. Auto-decided rows are
+# important when Jev's risk score >= JEV_IMPORTANT_AT (user 2026-11-30: 1.0 and up, the
+# session judges what matters from there); unscored auto-decided rows are routine.
+JEV_SCORER="${CFN_NIGHT_JEV_SCORER:-$HOME/.claude/skills/cfn-night-mode/jev-night-risk.sh}"
+JEV_LOG="${CFN_DATA_DIR:-$HOME/.claude/cfn-data}/jev-night-risk.jsonl"
+JEV_IMPORTANT_AT="${CFN_NIGHT_JEV_IMPORTANT_AT:-1.0}"
+IMPORTANT_FILE="$NIGHT_DIR/.night-mode-report-important.txt"
+ROUTINE_FILE="${CFN_NIGHT_ROUTINE_DIR:-${TMPDIR:-/tmp}}/night-mode-routine-${UID:-$(id -u)}.txt"
+FULL_CMD="bash $HOME/.claude/skills/cfn-night-mode/night-mode.sh report --full"
+
 MISSING=""
 
 iso_now(){ date -u +%Y-%m-%dT%H:%M:%SZ; }
@@ -191,12 +204,22 @@ pushes_in_window(){ # pushes_in_window <since-date> -> "<ts> <remote> <branch> <
     awk -v lb="$lb" '$1 >= lb && $2 == "git-push" { $2 = ""; sub(/  /, " "); print }' "$EVENTS"
 }
 
-REP_TXT=""
+REP_TXT=""      # full report (important + routine), printed only with --full
+IMP_TXT=""      # rows needing a human: written to IMPORTANT_FILE
+ROU_TXT=""      # everything else: written to ROUTINE_FILE
+SUM_TXT=""      # short stdout summary
 HAS_EVENTS=0
 DEC_COUNT=0
 
+section(){ # section <title> <body> -> titled block, "(none)" when body is empty
+    printf '\n-- %s --\n%s' "$1" "${2:-(none)}"
+}
+
 render_report(){ # render_report <since-date> [<project-filter>]
-    local since=$1 proj="${2:-}" today end_iso slugs needs fyia did title chosen status blocking project ts den pushes
+    local since=$1 proj="${2:-}" today end_iso slugs needs openp flagged routine did title chosen status blocking project ts den pushes
+    local n_needs=0 n_open=0 n_flag=0 n_rout=0 i sid sc hi header red="" commits
+    local -a acc_id=() acc_line=()
+    local -A jev_score=() jev_hi=()
 
     today=$(date +%F)
     end_iso=$(iso_now)
@@ -204,8 +227,7 @@ render_report(){ # render_report <since-date> [<project-filter>]
 
     DEC_COUNT=0
     HAS_EVENTS=0
-    needs=""
-    fyia=""
+    needs="" openp="" flagged="" routine=""
 
     if command -v sqlite3 >/dev/null 2>&1 && [ -f "$DB_PATH" ] && [ -n "$slugs" ]; then
         while IFS=$'\037' read -r did title chosen status blocking project ts slug; do
@@ -215,20 +237,41 @@ render_report(){ # render_report <since-date> [<project-filter>]
             if [ "$blocking" = "1" ]; then
                 needs+="[$did/$project] $title"$'\n'
                 needs+="   wanted: $chosen   (status=$status, at $ts)"$'\n'
+                n_needs=$((n_needs+1))
             elif [ "$status" = "accepted" ]; then
-                fyia+="$did [$project at $ts]: $title -> $chosen"$'\n'
+                acc_id+=("$did"); acc_line+=("$did [$project at $ts]: $title -> $chosen")
+            else
+                openp+="[$did/$project] $title -> $chosen   (status=$status, at $ts)"$'\n'
+                n_open=$((n_open+1))
             fi
-            # SHADOW (jev batch 2): risk score logged per item; decides nothing,
-            # report text and order unchanged.
-            [ -x "$HOME/.claude/skills/cfn-night-mode/jev-night-risk.sh" ] && \
-                timeout 5 "$HOME/.claude/skills/cfn-night-mode/jev-night-risk.sh" \
-                    --title "$title" --decision-id "$did" --slug "$slug" \
-                    < /dev/null || true
+            # Jev scores each row (idempotent per decision id); its status lines stay out of
+            # stdout so they never reach chat.
+            [ -x "$JEV_SCORER" ] && \
+                timeout 5 "$JEV_SCORER" --title "$title" --decision-id "$did" --slug "$slug" \
+                    < /dev/null 2>/dev/null || true
 
         done < <(sqlite3 -separator $'\037' "$DB_PATH" \
             "SELECT decision_id, replace(title,char(31),' '), replace(chosen,char(31),' '), status, blocking, project, timestamp, slug
              FROM decisions WHERE slug IN ($slugs) ${proj:+AND project='$proj'} ORDER BY timestamp;" 2>/dev/null)
     fi
+
+    # Latest Jev score per decision id, with the cutoff compared inside jq (floats).
+    if [ "${#acc_id[@]}" -gt 0 ] && [ -f "$JEV_LOG" ] && command -v jq >/dev/null 2>&1; then
+        while IFS=$'\t' read -r sid sc hi; do
+            [ -n "$sid" ] || continue
+            jev_score[$sid]=$sc; jev_hi[$sid]=$hi
+        done < <(jq -r --argjson t "$JEV_IMPORTANT_AT" \
+            'select(.type == "risk" and (.score | type) == "number")
+             | "\(.decision_id)\t\(.score)\t\(if .score >= $t then 1 else 0 end)"' "$JEV_LOG" 2>/dev/null)
+    fi
+    for i in "${!acc_id[@]}"; do
+        sid=${acc_id[$i]}
+        if [ "${jev_hi[$sid]:-0}" = "1" ]; then
+            flagged+="${acc_line[$i]}   (jev=${jev_score[$sid]})"$'\n'; n_flag=$((n_flag+1))
+        else
+            routine+="${acc_line[$i]}${jev_score[$sid]:+   (jev=${jev_score[$sid]})}"$'\n'; n_rout=$((n_rout+1))
+        fi
+    done
 
     den=$(events_in_window "$since")
     pushes=$(pushes_in_window "$since")
@@ -237,54 +280,57 @@ render_report(){ # render_report <since-date> [<project-filter>]
 
     if [ "$DEC_COUNT" = "0" ] && [ "$den" = "0" ] && [ -z "$pushes" ]; then
         REP_TXT="No night-mode decisions or deny events in window ($since .. $today). Nothing to review."$'\n'
+        SUM_TXT=$REP_TXT IMP_TXT="" ROU_TXT=""
         return 0
     fi
 
-    REP_TXT=""
-    REP_TXT+="=== NIGHT MODE REPORT ==="$'\n'
-    REP_TXT+="window: $since .. $today   |   project filter: ${proj:-all projects}   |   generated: $end_iso"$'\n'
-
-    REP_TXT+=$'\n'"-- NEEDS ACTION (deferred for a human) --"$'\n'
-    if [ -n "$needs" ]; then
-        REP_TXT+="$needs"
-    else
-        REP_TXT+="(none)"$'\n'
-    fi
-
-    REP_TXT+=$'\n'"-- AUTO-DECIDED FYI --"$'\n'
-    if [ -n "${fyia:-}" ]; then
-        REP_TXT+="${fyia}"
-    else
-        REP_TXT+="(none)"$'\n'
-    fi
-
-    REP_TXT+=$'\n'"-- PUSHES (allowed by night-mode-push-allow) --"$'\n'
-    if [ -n "$pushes" ]; then
-        REP_TXT+="$pushes"$'\n'
-    else
-        REP_TXT+="(none)"$'\n'
-    fi
-
-    REP_TXT+=$'\n'"-- Accountability --"$'\n'
-    REP_TXT+="deny events in window: $den | decisions recorded: $DEC_COUNT"$'\n'
+    header="=== NIGHT MODE REPORT ==="$'\n'
+    header+="window: $since .. $today   |   project filter: ${proj:-all projects}   |   generated: $end_iso"$'\n'
     if [ "$den" -gt 0 ] && [ "$DEC_COUNT" = "0" ]; then
-        REP_TXT+="RED FLAG: $den denies but zero decisions logged: logging was skipped; audit git log --since=$since."$'\n'
+        red="RED FLAG: $den denies but zero decisions logged: logging was skipped; audit git log --since=$since."$'\n'
     fi
 
-    REP_TXT+=$'\n'"-- Commits (git log evidence) --"$'\n'
     if git rev-parse --is-inside-work-tree >/dev/null 2>&1; then
-        GIT_LOG=$(git log --oneline --no-decorate --since="$since 00:00" 2>/dev/null | head -20)
-        if [ -n "$GIT_LOG" ]; then
-            REP_TXT+="$GIT_LOG"$'\n'
-        else
-            REP_TXT+="(no commits in window)"$'\n'
-        fi
+        commits=$(git log --oneline --no-decorate --since="$since 00:00" 2>/dev/null | head -20)
+        commits=${commits:+$commits$'\n'}
+        commits=${commits:-(no commits in window)$'\n'}
     else
-        REP_TXT+="(not a git repository from here)"$'\n'
+        commits="(not a git repository from here)"$'\n'
     fi
 
-    REP_TXT+=$'\n'"Review, overturn anything wrong, then acknowledge: $ACK_CMD"$'\n'
+    IMP_TXT="${header}[important: held for a human, open proposals, auto-decisions Jev scored >= $JEV_IMPORTANT_AT]"$'\n'
+    IMP_TXT+=$(section "NEEDS ACTION (deferred for a human)" "$needs")
+    IMP_TXT+=$(section "OPEN PROPOSALS (not blocking, still for review)" "$openp")
+    IMP_TXT+=$(section "AUTO-DECIDED, JEV-FLAGGED (risk score >= $JEV_IMPORTANT_AT; judge which matter)" "$flagged")
+    IMP_TXT+=$(section "PUSHES (allowed by night-mode-push-allow)" "${pushes:+$pushes$'\n'}")
+    IMP_TXT+=$(section "Accountability" "deny events in window: $den | decisions recorded: $DEC_COUNT"$'\n'"$red")
+    IMP_TXT+=$'\n'$'\n'"Routine rows: $ROUTINE_FILE"$'\n'"Review, overturn anything wrong, then acknowledge: $ACK_CMD"$'\n'
+
+    ROU_TXT="${header}[routine: auto-decisions Jev scored below $JEV_IMPORTANT_AT or did not score]"$'\n'
+    ROU_TXT+=$(section "AUTO-DECIDED FYI" "$routine")
+    ROU_TXT+=$(section "Commits (git log evidence)" "$commits")
+    ROU_TXT+=$'\n'
+
+    REP_TXT="$IMP_TXT"$'\n'"$ROU_TXT"
+
+    SUM_TXT="$header"
+    SUM_TXT+="needs action: $n_needs | open proposals: $n_open | Jev-flagged (score >= $JEV_IMPORTANT_AT): $n_flag | routine: $n_rout"$'\n'
+    SUM_TXT+="pushes: $( [ -n "$pushes" ] && printf '%s\n' "$pushes" | grep -c . || echo 0) | deny events: $den | decisions recorded: $DEC_COUNT"$'\n'
+    SUM_TXT+="$red"
+    SUM_TXT+="important (read this): $IMPORTANT_FILE"$'\n'
+    SUM_TXT+="routine (skim if you want): $ROUTINE_FILE"$'\n'
+    SUM_TXT+="everything in the terminal: $FULL_CMD"$'\n'
+    SUM_TXT+="acknowledge when reviewed: $ACK_CMD"$'\n'
     return 0
+}
+
+emit_report(){ # emit_report: write both files (when there is anything) and print summary or full text
+    if [ -n "$IMP_TXT" ]; then
+        mkdir -p "$(dirname "$IMPORTANT_FILE")" "$(dirname "$ROUTINE_FILE")" 2>/dev/null
+        printf '%s' "$IMP_TXT" > "$IMPORTANT_FILE"
+        printf '%s' "$ROU_TXT" > "$ROUTINE_FILE"
+    fi
+    if [ "$ARGS_FULL" = "1" ]; then printf '%s\n' "$REP_TXT"; else printf '%s' "$SUM_TXT"; fi
 }
 
 cmd_on(){
@@ -329,7 +375,7 @@ cmd_off(){
     SINCE=$(local_date_of "$START_ISO")
     rm -f "$FLAG"
     render_report "$SINCE" "$PROJECT_FILTER"
-    printf '%s\n' "$REP_TXT"
+    emit_report
     if [ "$DEC_COUNT" -gt 0 ] || [ "$HAS_EVENTS" -gt 0 ]; then
         printf '%s\n' "$START_ISO" > "$PENDING"
         echo "pending review marker written ($START_ISO); sessions will nag until: $ACK_CMD"
@@ -378,17 +424,20 @@ cmd_doctor(){
 
 usage(){
     cat >&2 <<EOF
-usage: night-mode.sh {on|off|status|report|doctor} [--ack] [--since YYYY-MM-DD] [--project P]
+usage: night-mode.sh {on|off|status|report|doctor} [--ack] [--full] [--since YYYY-MM-DD] [--project P]
        night-mode.sh doctor [--install]
-env overrides: CFN_NIGHT_MODE_DIR CFN_NIGHT_SETTINGS DB_PATH
+off/report print a short summary and write the important + routine files; --full prints every row.
+env overrides: CFN_NIGHT_MODE_DIR CFN_NIGHT_SETTINGS DB_PATH CFN_DATA_DIR CFN_NIGHT_ROUTINE_DIR
+               CFN_NIGHT_JEV_IMPORTANT_AT (default 1.0) CFN_NIGHT_JEV_SCORER
 EOF
 }
 
-ARGS_DO_ACK=0 ARGS_SINCE="" PROJECT_FILTER="" CMD="" DO_INSTALL=0
+ARGS_FULL=0 ARGS_DO_ACK=0 ARGS_SINCE="" PROJECT_FILTER="" CMD="" DO_INSTALL=0
 while [ $# -gt 0 ]; do
     case "$1" in
         on|off|status|report|doctor) CMD="${CMD:-$1}"; shift;;
         --ack) ARGS_DO_ACK=1; shift;;
+        --full) ARGS_FULL=1; shift;;
         --since)
             [ $# -ge 2 ] || { usage; exit 2; }
             echo "$2" | grep -qE '^[0-9]{4}-[0-9]{2}-[0-9]{2}$' || { echo "--since expects YYYY-MM-DD, got: $2" >&2; exit 2; }
@@ -419,7 +468,7 @@ case "$CMD" in
             SINCE=$(date +%F)
         fi
         render_report "$SINCE" "$PROJECT_FILTER"
-        printf '%s\n' "$REP_TXT"
+        emit_report
         if [ "$ARGS_DO_ACK" = "1" ]; then
             rm -f "$PENDING"
             [ -f "$EVENTS" ] && : > "$EVENTS"

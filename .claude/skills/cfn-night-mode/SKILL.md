@@ -50,15 +50,20 @@ The guard hook emits ready-to-run versions of these when it blocks a question. D
 
 ## Morning report
 
-`report` prints the whole overnight window: NEEDS ACTION (proposed + blocking, full cards), AUTO-DECIDED FYI (accepted, one line each), PUSHES (allowed list pushes from the events log), Accountability (deny count vs decision count, with a printed red flag when there are denies and zero logged decisions), and best-effort `git log --since` as commit evidence. Turning the flag off (`off`) renders the report automatically and writes `.night-mode-pending-review`; a fresh session then reminds about the report until `report --ack` clears the marker and truncates the events log.
+`report` and `off` print only a short summary (counts, two file paths, the acknowledge command) and split the overnight window into two files:
+
+- **Important** (`$HOME/.claude/.night-mode-report-important.txt`, the session reads it): NEEDS ACTION (blocking, full cards), OPEN PROPOSALS (proposed, not blocking), auto-decisions Jev scored at or above `CFN_NIGHT_JEV_IMPORTANT_AT` (default 1.0; the session judges which matter), PUSHES, and Accountability (with a red flag when there are denies and zero logged decisions).
+- **Routine** (`/tmp/night-mode-routine-<uid>.txt`): auto-decisions Jev scored lower or did not score, and best-effort `git log --since` commit evidence.
+
+`report --full` prints both in the terminal. Jev scores each row (`jev-night-risk.sh`, idempotent per decision id); its status lines never reach stdout. Turning the flag off (`off`) writes `.night-mode-pending-review`; a fresh session then reminds about the report until `report --ack` clears the marker and truncates the events log.
 
 ## CLI reference
 
 ```bash
 bash $HOME/.claude/skills/cfn-night-mode/night-mode.sh on        # activate + doctor check
-bash $HOME/.claude/skills/cfn-night-mode/night-mode.sh off       # unlink flag, print report, mark pending
+bash $HOME/.claude/skills/cfn-night-mode/night-mode.sh off       # unlink flag, summary + report files, mark pending
 bash $HOME/.claude/skills/cfn-night-mode/night-mode.sh status    # flag, pending, registrations, today count
-bash $HOME/.claude/skills/cfn-night-mode/night-mode.sh report [--ack] [--since YYYY-MM-DD] [--project P]
+bash $HOME/.claude/skills/cfn-night-mode/night-mode.sh report [--ack] [--full] [--since YYYY-MM-DD] [--project P]
 bash $HOME/.claude/skills/cfn-night-mode/night-mode.sh doctor [--install]
 ```
 

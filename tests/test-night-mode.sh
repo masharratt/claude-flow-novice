@@ -15,6 +15,12 @@ TMP=$(mktemp -d "${TMPDIR:-/tmp}/nm-test-XXXXXX")
 export CFN_NIGHT_MODE_DIR="$TMP/home"       # flag / pending / events live here
 export CFN_NIGHT_SETTINGS="$TMP/settings.json"
 export DB_PATH="$TMP/decisions.db"
+# Jev scores drive the important/routine split: read them from a fixture log, and keep the
+# live scorer out so a real API call can never move a row between files mid-test.
+export CFN_DATA_DIR="$TMP/data"
+export CFN_NIGHT_JEV_SCORER=/nonexistent
+export CFN_NIGHT_ROUTINE_DIR="$TMP/routine"
+IMPORTANT_FILE="$CFN_NIGHT_MODE_DIR/.night-mode-report-important.txt"
 NIGHT_DIR="$CFN_NIGHT_MODE_DIR"
 FLAG="$NIGHT_DIR/.night-mode-active"
 PENDING="$NIGHT_DIR/.night-mode-pending-review"
@@ -222,7 +228,7 @@ rec "night-$YDAY" DB "Yesterday choice B" "picked B option"
 rec "night-$TODAY" DC "Defer risky migration" "DEFERRED: risky migration tonight" --blocking --status proposed
 
 # window covers both dates via explicit --since (per plan precedence: --since > marker > flag > today)
-R_OUT=$(bash "$NM" report --since "$YDAY" 2>&1); R_RC=$?
+R_OUT=$(bash "$NM" report --full --since "$YDAY" 2>&1); R_RC=$?
 NEEDS_SLICE=$(sed -n '/NEEDS ACTION/,/AUTO-DECIDED/p' <<<"$R_OUT")
 FYI_SLICE=$(sed -n '/AUTO-DECIDED/,/Accountability/p' <<<"$R_OUT")
 R_OK=1
@@ -253,9 +259,61 @@ rec "night-$YDAY" DB "Yesterday choice B" "picked B option"
 rec "night-$TODAY" DC "Defer risky migration" "DEFERRED: risky migration tonight" --blocking --status proposed
 
 BARE_OUT=$(bash "$NM" report 2>&1)
-{ echo "$BARE_OUT" | grep -q "Defer risky migration"; } \
-  && ok "bare report defaults to today window (blocking row visible)" \
+{ echo "$BARE_OUT" | grep -q "needs action: 1" && grep -q "Defer risky migration" "$IMPORTANT_FILE"; } \
+  && ok "bare report defaults to today window (blocking row counted and in the important file)" \
   || no "bare report window (out=$BARE_OUT)"
+
+echo "=== group 4b: important / routine split (Jev cutoff 1.0) ==="
+# The morning report used to print every row into chat, and /night-mode told the session to
+# relay it verbatim (108 rows on 2026-11-30). Now: stdout is a short summary; rows needing a
+# human go to the important file for the session to read, the rest to a routine temp file.
+reset_state
+rm -rf "$CFN_DATA_DIR" "$CFN_NIGHT_ROUTINE_DIR"; mkdir -p "$CFN_DATA_DIR"
+rec "night-$TODAY" SB "Held for human" "DEFERRED: drop old table" --blocking --status proposed
+rec "night-$TODAY" SP "Open proposal" "maybe rename the flag" --status proposed
+rec "night-$TODAY" SH "Risky auto choice" "picked the faster path"
+rec "night-$TODAY" SE "Edge score choice" "picked edge"
+rec "night-$TODAY" SL "Low score choice" "picked low"
+rec "night-$TODAY" SU "Unscored choice" "picked unscored"
+while read -r sid score; do
+    printf '{"type":"risk","decision_id":"%s","slug":"night-%s","score":%s,"confidence":0.3}\n' "$sid" "$TODAY" "$score" \
+        >> "$CFN_DATA_DIR/jev-night-risk.jsonl"
+done <<'ROWS'
+SH 1.3
+SE 1.0
+SL 0.4
+SB 0.2
+ROWS
+S_OUT=$(bash "$NM" report 2>&1); S_RC=$?
+ROUTINE_FILE=$(sed -n 's/^routine (skim if you want): //p' <<<"$S_OUT")
+IMP=$(cat "$IMPORTANT_FILE" 2>/dev/null); ROU=$(cat "$ROUTINE_FILE" 2>/dev/null)
+missing=""; unexpected=""
+[ "$S_RC" = "0" ] || missing+=" rc0"
+for w in "needs action: 1" "open proposals: 1" "Jev-flagged (score >= 1.0): 2" "routine: 2" "$IMPORTANT_FILE"; do
+    grep -qF "$w" <<<"$S_OUT" || missing+=" stdout:'$w'"
+done
+for w in "Held for human" "Risky auto choice" "Edge score choice" "Open proposal" "Unscored choice" "Low score choice"; do
+    grep -qF "$w" <<<"$S_OUT" && unexpected+=" stdout-row:'$w'"
+done
+for w in "Held for human" "Open proposal" "Risky auto choice" "jev=1.3" "Edge score choice"; do
+    grep -qF "$w" <<<"$IMP" || missing+=" important:'$w'"
+done
+for w in "Low score choice" "Unscored choice"; do
+    grep -qF "$w" <<<"$IMP" && unexpected+=" important:'$w'"
+    grep -qF "$w" <<<"$ROU" || missing+=" routine:'$w'"
+done
+grep -qF "Risky auto choice" <<<"$ROU" && unexpected+=" routine:'Risky auto choice'"
+case "$ROUTINE_FILE" in "$CFN_NIGHT_ROUTINE_DIR"/*) ;; *) missing+=" routine-path-in-routine-dir" ;; esac
+[ -z "$missing$unexpected" ] && ok "split: summary-only stdout, held/proposed/Jev>=1.0 important, rest routine" \
+  || no "split missing=[$missing ] unexpected=[$unexpected ]\n$S_OUT"
+
+F_OUT=$(bash "$NM" report --full 2>&1)
+{ grep -q "Held for human" <<<"$F_OUT" && grep -q "Unscored choice" <<<"$F_OUT"; } \
+  && ok "report --full still prints every row" || no "--full (out=$F_OUT)"
+
+CFN_NIGHT_JEV_IMPORTANT_AT=1.5 bash "$NM" report >/dev/null 2>&1
+if grep -q "Risky auto choice" "$IMPORTANT_FILE"; then no "cutoff override: 1.3 still important under a 1.5 cutoff"
+else ok "cutoff override: 1.3 drops below a 1.5 cutoff"; fi
 
 # discrepancy: denies logged but zero decisions recorded
 reset_state
@@ -301,8 +359,9 @@ ROW_STRICT=$(sqlite3 "$DB_PATH" "SELECT COUNT(*) FROM decisions WHERE slug='nigh
   || no "e2e row (strict=$ROW_STRICT raw=$ROW out=$(cat "$TMP/e2e.rec.out"))"
 
 OFF_REP=$(bash "$NM" off 2>&1)
-grep -q "Which ORM for the leads table?" <<<"$OFF_REP" \
-  && ok "e2e: off renders report containing recorded title" || no "e2e off report (out=$OFF_REP)"
+OFF_ROUTINE=$(sed -n 's/^routine (skim if you want): //p' <<<"$OFF_REP")
+{ grep -q "Which ORM for the leads table?" "$OFF_ROUTINE" 2>/dev/null && ! grep -q "Which ORM" <<<"$OFF_REP"; } \
+  && ok "e2e: off writes the recorded title to the routine file, not to stdout" || no "e2e off report (out=$OFF_REP)"
 [ -f "$PENDING" ] \
   && ok "e2e: pending review marker written by off" || no "e2e marker missing"
 
@@ -384,7 +443,7 @@ PUSH_LINES=$(grep -c ' git-push vps_personal main' "$EVENTS" 2>/dev/null)
   || no "events-log push line (count=$PUSH_LINES log=$(cat "$EVENTS" 2>/dev/null))"
 grep -q "git-push vps_personal main .*$PROJ" "$EVENTS" 2>/dev/null \
   && ok "events-log push line names the project" || no "events-log project ($(cat "$EVENTS" 2>/dev/null))"
-NM_REP=$(bash "$NM" report 2>&1)
+NM_REP=$(bash "$NM" report --full 2>&1)
 PUSH_SLICE=$(sed -n '/PUSHES/,/Accountability/p' <<<"$NM_REP")
 echo "$PUSH_SLICE" | grep -q "vps_personal main" \
   && ok "report lists the allowed push in a PUSHES section" || no "report push section (out=$NM_REP)"
