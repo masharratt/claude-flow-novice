@@ -268,7 +268,8 @@ echo "=== group 4b: important / routine split (Jev cutoff 1.0) ==="
 # relay it verbatim (108 rows on 2026-11-30). Now: stdout is a short summary; rows needing a
 # human go to the important file for the session to read, the rest to a routine temp file.
 reset_state
-rm -rf "$CFN_DATA_DIR" "$CFN_NIGHT_ROUTINE_DIR"; mkdir -p "$CFN_DATA_DIR"
+export CFN_DATA_DIR="$TMP/data-split" CFN_NIGHT_ROUTINE_DIR="$TMP/routine-split"   # fresh dirs, no delete
+mkdir -p "$CFN_DATA_DIR"
 rec "night-$TODAY" SB "Held for human" "DEFERRED: drop old table" --blocking --status proposed
 rec "night-$TODAY" SP "Open proposal" "maybe rename the flag" --status proposed
 rec "night-$TODAY" SH "Risky auto choice" "picked the faster path"
