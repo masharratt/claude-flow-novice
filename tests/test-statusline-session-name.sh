@@ -97,6 +97,9 @@ assert_contains "$out" "Opus5.5" "full input: model still shown"
 assert_contains "$out" "ctx:12%" "full input: context still shown"
 assert_contains "$out" "+3/-1" "full input: diff stats still shown"
 assert_contains "$out" "2m" "full input: duration still shown"
+# Worktree name from a cwd with a trailing slash (basename parity; the builtin cut gave "wt:").
+out="$(printf '{"cwd":"%s/","workspace":{"project_dir":"%s"}}' "$FIXTURE_DIR" "$HOME" | MAILBOX_CONFIG=/nonexistent bash "$STATUSLINE" 2>/dev/null)"
+assert_contains "$out" "wt:${FIXTURE_DIR##*/}" "trailing slash: worktree name still shown"
 
 # Name cache: the mailbox lookup runs once per TTL, not every refresh.
 CACHE="$FIXTURE_DIR/cache"

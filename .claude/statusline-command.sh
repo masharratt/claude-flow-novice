@@ -102,11 +102,12 @@ fi
 
 # --- Worktree indicator ---
 wt_part=""
+wt_name=${cwd%/}; wt_name=${wt_name##*/}   # basename without a fork
 if [ -n "$cwd" ] && [ -n "$project_dir" ] && [ "$cwd" != "$project_dir" ]; then
-  wt_part="wt:${cwd##*/}"
+  wt_part="wt:${wt_name}"
 elif [ -n "$cwd" ] && [ -f "$cwd/.git" ]; then
   # .git is a file (not dir) in worktrees
-  wt_part="wt:${cwd##*/}"
+  wt_part="wt:${wt_name}"
 fi
 
 # --- Current task (optional) ---
