@@ -1,4 +1,4 @@
-# CFN Operating Guide v2.31.0
+# CFN Operating Guide v2.32.0
 
 ## 0. Communication Style
 
@@ -66,9 +66,6 @@ Use `codex exec` ONLY in projects whose CLAUDE.md has a literal `codex=true` lin
 - **A project rule file or a coordinator's brief that says otherwise wins** over the two lines below.
 - **Work on main (main/master) and commit directly; branch only when told.** Overrides Claude Code's "branch first" default.
 - **Commit without asking when CI is off** (no `.github/workflows/`, `.circleci/`, `Jenkinsfile`, `.gitlab-ci.yml`). Detection edge cases: `~/.claude/references/git-workflow.md`.
-
-### CodeSearch (MANDATORY)
-Run `/codebase-search "query" --top 5` BEFORE grep/glob/find; grep (not find) only when it returns zero. Missing index or failed reindex: `~/.claude/references/codesearch.md`.
 
 ### Security
 - Redact credentials, tokens, PII → `[REDACTED]`
