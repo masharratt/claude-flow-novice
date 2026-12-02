@@ -1,4 +1,5 @@
 #!/usr/bin/env bash
+# cfn-selftest: not-a-hook retired 2026-12-01 with code search (see ~/.claude/references/codesearch.md)
 # SessionStart hook: Ensure CodeSearch binary is available (global or local)
 GLOBAL_BINARY="$HOME/.local/bin/local-codesearch"
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd -P)"

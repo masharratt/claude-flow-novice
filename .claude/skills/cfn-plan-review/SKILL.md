@@ -94,7 +94,7 @@ For every entity the plan touches (table, API, module, config), trace dependenci
 - API consumers (internal and external)
 
 **Code-entity trace commands (run these, paste hit counts as evidence):**
-- FIRST, always: `/codebase-search "<symbol or endpoint>" --top 10` (mandatory before any grep)
+- FIRST, always: Grep the codebase for the symbol or endpoint (every caller, import and string reference)
 - Fallback importers trace: `grep -rn "from ['\"].*<module>" src/`
 - Endpoint consumers: grep the endpoint path across ALL consumer projects, not just this repo
 - Config: grep for the env var name across code AND deploy config (fly.toml, Dockerfile, .env.example)

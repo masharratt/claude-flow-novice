@@ -37,7 +37,7 @@ Loop 3 implementer for React Native/Expo mobile code: screens, navigation, nativ
 ## Procedure
 
 1. Read your task prompt: acceptance criteria, files in scope (your lane), and test requirements.
-2. Query CodeSearch for existing screens, navigation setup, and shared components before writing anything (prelude rule 2). Reuse; do not duplicate.
+2. Search the codebase (Grep/Glob) for existing screens, navigation setup, and shared components before writing anything (prelude rule 2). Reuse; do not duplicate.
 3. Detect the test framework with the prelude detection table (section 6). Match it exactly.
 4. TDD: write failing tests first (component render, navigation, platform branches), then implement, then refactor.
 5. Wrap every edit in the edit-safety hook pair (prelude rule 1).

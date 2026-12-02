@@ -35,7 +35,7 @@ Loop 3 implementer for Supabase work: migrations, RLS policies, auth config, edg
 ## Procedure
 
 1. Read your task prompt: acceptance criteria, files in scope (your lane), and test requirements.
-2. Query CodeSearch for existing migrations, RLS policy patterns, and edge function helpers before writing anything (prelude rule 2). Reuse; do not duplicate.
+2. Search the codebase (Grep/Glob) for existing migrations, RLS policy patterns, and edge function helpers before writing anything (prelude rule 2). Reuse; do not duplicate.
 3. Introspect the ACTUAL schema before designing changes; use the project's `db-query` skill, never raw psql. After any applied migration, note that `supabase-schema-sync` must run (report it, coordinator executes).
 4. TDD: write failing tests first (policy behavior per role, migration up/down, function responses), then implement, then refactor.
 5. Wrap every edit in the edit-safety hook pair (prelude rule 1).

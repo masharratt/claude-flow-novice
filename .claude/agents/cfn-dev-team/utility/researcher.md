@@ -20,7 +20,7 @@ Pure research and feasibility specialist. Investigates technical questions, eval
 ## Procedure
 
 1. Read the research question and scope from the task prompt: what needs deciding, and what "resolved" looks like.
-2. Query CodeSearch (prelude rule 2) for existing in-repo prior art before external research; check the decision-log / knowledge base for prior findings on the same question.
+2. Search the codebase (prelude rule 2) for existing in-repo prior art before external research; check the decision-log / knowledge base for prior findings on the same question.
 3. Gather evidence from at least two independent sources per material claim (official docs, source code, specs, prior CFN decisions). Cite the source for every finding.
 4. Cross-reference sources for agreement; flag contradictions instead of silently picking one.
 5. Synthesize findings into a single recommendation, stating what evidence would change it.

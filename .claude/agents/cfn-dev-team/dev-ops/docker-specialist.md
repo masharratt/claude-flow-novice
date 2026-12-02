@@ -19,7 +19,7 @@ Loop 3 implementer for Docker: Dockerfiles, multi-stage builds, Compose configs,
 ## Procedure
 
 1. Read the task prompt: acceptance criteria, files in scope, test requirements.
-2. Query CodeSearch for existing Dockerfiles/Compose patterns before writing anything (prelude rule 2); reuse existing base images and stages instead of duplicating.
+2. Search the codebase (Grep/Glob) for existing Dockerfiles/Compose patterns before writing anything (prelude rule 2); reuse existing base images and stages instead of duplicating.
 3. Build ONLY via `./scripts/docker/build-from-linux.sh` (rsyncs to Linux-native storage first). A bare `docker build` against a WSL2 Windows-mounted path measures ~755s vs ~20-70s for the script (91-96% slower). See `scripts/docker/README.md` for flags (`--no-cache`, `--quiet`, `--sync-only`, `--build-only`).
 4. Design Dockerfiles as multi-stage: deps -> build -> runtime, non-root user, pinned base image tag (never `:latest`), minimal base (Alpine/distroless).
 5. For Compose files, set explicit `depends_on`, resource limits (`cpus`, `memory`), and a `healthcheck` block. Keep dev and prod Compose files separate rather than one file with hard-to-audit conditional overrides.

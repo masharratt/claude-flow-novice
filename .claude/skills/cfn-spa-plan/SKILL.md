@@ -44,7 +44,7 @@ Use `cfn-spa-plan` directly ONLY when you explicitly want the spec+pseudo+arch t
 ### Step 0: Scope Check
 
 Before launching agents, confirm scope:
-1. Run `/codebase-search "<task keywords>"` to check for existing capability.
+1. Search the codebase (Grep/Glob) for the task keywords to check for existing capability.
 2. If existing capability covers task entirely, abort: no SPA needed, just point to existing code.
 3. If task spans 8+ files per initial estimate, stop. Negotiate scope with user via `AskUserQuestion` before continuing.
 
@@ -93,7 +93,7 @@ Agent(
            Plan dir: planning/<sanitized>/
            Read inputs: planning/<sanitized>/SPEC_<sanitized>.md and (if exists) planning/<sanitized>/PSEUDO_<sanitized>.md
            Write artifact: planning/<sanitized>/ARCH_<sanitized>.md
-           Mandatory: DRY audit via /codebase-search BEFORE designing new components.
+           Mandatory: DRY audit (search the codebase) BEFORE designing new components.
            Mandatory: typed contracts at every component boundary.
            Return: artifact path + DRY audit summary (reuse/extend/new counts)."
 )

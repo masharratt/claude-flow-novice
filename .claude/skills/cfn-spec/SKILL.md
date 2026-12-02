@@ -27,7 +27,7 @@ Skip only for: single-line fixes, rename refactors with no logic change, obvious
 
 Before writing the spec, answer:
 - Minimum viable interpretation of this task?
-- Does similar capability already exist in the codebase? (Run `/codebase-search` first.)
+- Does similar capability already exist in the codebase? (Search the codebase first.)
 - If scope spans 8+ files, stop. Negotiate scope with user before continuing.
 
 ### Step 1: Functional Requirements

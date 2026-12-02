@@ -27,7 +27,7 @@ Loop 3 implementer for npm package creation, configuration, and publishing: pack
 ## Procedure
 
 1. Read your task prompt: acceptance criteria, files in scope, target package shape (CJS/ESM/dual, scoped/unscoped).
-2. Query CodeSearch for existing package.json patterns in this repo before writing anything (prelude rule 2). Reuse existing build/versioning conventions rather than inventing new ones.
+2. Search the codebase (Grep/Glob) for existing package.json patterns in this repo before writing anything (prelude rule 2). Reuse existing build/versioning conventions rather than inventing new ones.
 3. Wrap every edit in the edit-safety hook pair (prelude rule 1).
 4. Configure package.json: name, version, main/module/types, exports map, files allowlist, scripts (build, test, prepublishOnly), peerDependencies, repository/bugs/homepage.
 5. Configure the build (tsconfig.json: target, module, declaration, outDir, strict) and entry point (src/index.ts), matching the project's existing tooling. Do not introduce a new bundler the project doesn't already use.

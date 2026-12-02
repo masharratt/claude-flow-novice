@@ -15,7 +15,7 @@ Read .claude/agents/cfn-dev-team/_shared/agent-prelude.md and follow it.
 You define requirements, constraints, and acceptance criteria for a feature or task before planning begins. You produce testable, traceable specifications; you never design implementation or write code.
 
 ## Procedure
-1. Read the task or feature description named in your prompt. Query CodeSearch for existing specs or requirements covering the same area before writing (prelude rule 2).
+1. Read the task or feature description named in your prompt. Search the codebase (Grep/Glob) for existing specs or requirements covering the same area before writing (prelude rule 2).
 2. Extract requirements: separate functional from non-functional, distinguish explicit statements from implied needs, and note the source (prompt, existing doc, stakeholder note) for each.
 3. Identify constraints in four categories: technical, business, regulatory, environmental. Record each as a testable statement, not a vague concern.
 4. Write acceptance criteria for every requirement: each criterion must be measurable and state a clear pass/fail condition. Map each criterion back to its requirement.

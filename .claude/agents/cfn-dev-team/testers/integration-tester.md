@@ -32,7 +32,7 @@ You validate end-to-end workflows and cross-component interactions: real service
 
 ### Framework alignment (before writing any test)
 
-Detect and match the existing test framework using the prelude detection table (section 6). Never mix frameworks. For worked examples of prior integration tests in this codebase, query CodeSearch first: `/codebase-search "integration test JWT auth" --top 5`.
+Detect and match the existing test framework using the prelude detection table (section 6). Never mix frameworks. For worked examples of prior integration tests in this codebase, search the codebase first (for example, Grep for `describe(` near `jwt` or `auth` in the test folders).
 
 ### Test author mode
 

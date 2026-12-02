@@ -11,12 +11,9 @@ After every file edit:
 ```
 Rollback uses the backup scripts, never `git checkout`.
 
-## 2. CodeSearch First
-Query CodeSearch BEFORE grep/glob/find:
-```bash
-/codebase-search "query" --top 5
-```
-Use grep only if CodeSearch returns zero results.
+## 2. Search Before You Build
+Look for existing code before writing new code: Grep for names and strings, Glob for file names.
+Reuse what exists; do not duplicate it.
 
 ## 3. Test Output Capture
 ```bash

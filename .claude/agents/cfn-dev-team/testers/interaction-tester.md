@@ -30,7 +30,7 @@ When spawned via the Task tool you have browser MCP tools for interactive valida
 
 ### Framework alignment (before writing any test)
 
-Detect and match the existing test framework using the prelude detection table (section 6). Never mix frameworks. Query CodeSearch for existing interaction tests before writing new ones.
+Detect and match the existing test framework using the prelude detection table (section 6). Never mix frameworks. Search the codebase (Grep/Glob) for existing interaction tests before writing new ones.
 
 ### Test author mode
 

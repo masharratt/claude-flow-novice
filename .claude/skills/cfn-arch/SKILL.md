@@ -43,7 +43,7 @@ Resolve which steps this run owns BEFORE executing any of them. Under megaplan, 
 
 ### Step 0: DRY Audit (MANDATORY)
 
-Before designing anything new, query the codebase for existing capabilities. Use `/codebase-search` for every Operation listed in PSEUDO.
+Before designing anything new, query the codebase for existing capabilities. Search (Grep/Glob) for every Operation listed in PSEUDO.
 
 **The build ladder — stop at the first rung that holds.** Run this for every Operation. The disposition (REUSE/EXTEND/NEW) falls out of which rung stops you:
 

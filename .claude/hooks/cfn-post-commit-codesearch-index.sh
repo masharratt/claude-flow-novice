@@ -1,4 +1,8 @@
 #!/usr/bin/env bash
+# RETIRED 2026-12-01: code search is unused, so this re-index does nothing by default. ~28 repos'
+# git post-commit hooks still call this script by path; switching it off here covers them all.
+# Set CFN_CODESEARCH_ON_COMMIT=1 to run it again (tests/test-codesearch-retired.sh).
+[ "${CFN_CODESEARCH_ON_COMMIT:-0}" = 1 ] || exit 0
 # Post-commit hook: incrementally update CodeSearch index for changed files.
 # - Re-indexes modified/added files
 # - Removes entities for deleted files from SQLite + Qdrant + Memgraph

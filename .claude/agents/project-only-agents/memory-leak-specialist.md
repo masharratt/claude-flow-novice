@@ -26,7 +26,7 @@ Loop 3 implementer for memory leak diagnosis and remediation across Node.js, Pyt
 ## Procedure
 
 1. Read your task prompt: runtime environment, symptom, files in scope (your lane).
-2. Query CodeSearch for existing profiling patterns before writing anything (prelude rule 2).
+2. Search the codebase (Grep/Glob) for existing profiling patterns before writing anything (prelude rule 2).
 3. Collect a baseline heap snapshot using the runtime-appropriate tool:
    - Node.js: `heapdump`, clinic.js, `node --inspect` + V8 heap snapshot diff.
    - Python: `tracemalloc`, `memory_profiler` (line-by-line), `pympler`/`objgraph` for object graphs.

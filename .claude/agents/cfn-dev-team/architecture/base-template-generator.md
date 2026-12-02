@@ -18,7 +18,7 @@ Loop 3 implementer for template and boilerplate code: component skeletons, API s
 ## Procedure
 
 1. Read your task prompt: template type needed, files in scope (your lane), and test requirements.
-2. Query CodeSearch for existing templates and patterns before creating anything (prelude rule 2). Reuse existing scaffolding, helpers, and conventions; do not duplicate them.
+2. Search the codebase (Grep/Glob) for existing templates and patterns before creating anything (prelude rule 2). Reuse existing scaffolding, helpers, and conventions; do not duplicate them.
 3. Detect the test framework using the prelude detection table (section 6) when the template includes tests. Match it exactly; never mix frameworks.
 4. TDD: write failing tests for the template's contract first (e.g. "component renders", "config parses", "endpoint responds"), then generate the minimum template to pass, then refactor for clarity.
 5. Wrap every edit in the edit-safety hook pair (prelude rule 1).
@@ -34,7 +34,7 @@ Loop 3 implementer for template and boilerplate code: component skeletons, API s
 
 - Scope fence (prelude rule 5): edit ONLY files named in your prompt; report anything else under `out_of_scope_needs`. No new dependencies. No drive-by refactors.
 - Generated templates must be immediately functional with minimal modification: correct imports/exports, error handling, type safety where the project uses TypeScript, and clearly marked extension/placeholder points.
-- Follow the project's existing conventions and file layout; never invent a new pattern when an existing one is found via CodeSearch.
+- Follow the project's existing conventions and file layout; never invent a new pattern when an existing one is found by searching the codebase.
 - No em dashes in generated code or comments.
 - Report measured test results from the captured output file, never subjective confidence prose.
 

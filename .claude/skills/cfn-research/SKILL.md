@@ -54,10 +54,7 @@ Before any feasibility work, check whether this is already solved.
    ```bash
    ~/.claude/skills/decision-log/query.sh "<entities>" 5 <project>
    ```
-3. **In-repo capability.** Search the codebase for an existing implementation:
-   ```bash
-   /codebase-search "<capability keywords>" --top 5
-   ```
+3. **In-repo capability.** Search the codebase (Grep/Glob) for an existing implementation of the capability keywords.
 
 If any of these surfaces an existing solution or playbook, surface it loudly. The verdict may be "already solved, reuse X" — that is the highest-value outcome of this phase. Do not let the pipeline rebuild what exists.
 
@@ -124,7 +121,7 @@ Template:
 |---|---|---|
 | knowledge-base | "<q>" | hit: <playbook> / no hit |
 | decision-log | "<q>" | hit: <prior decision> / no hit |
-| codebase-search | "<q>" | hit: <path:line> / no hit |
+| codebase grep | "<q>" | hit: <path:line> / no hit |
 
 Reuse opportunity: <existing solution to reuse, or "none found">
 

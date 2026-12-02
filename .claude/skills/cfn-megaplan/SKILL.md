@@ -118,7 +118,7 @@ This reuses the existing `[PARKED: <accepted default>]` marker (`cfn-spec` §Ope
 
 ### Step 0: Scope check
 
-1. `/codebase-search "<task keywords>"`: if existing capability covers the task, abort and point to it.
+1. Search the codebase (Grep/Glob) for the task keywords: if existing capability covers the task, abort and point to it.
 2. If estimate is 8+ files, pause and negotiate scope via `AskUserQuestion` before continuing.
 3. Query prior art (gap G06): `~/.claude/skills/cfn-knowledge-base`, `~/.claude/skills/decision-log/query.sh '<entities>' 5 <project>` (conversation FTS), and `~/.claude/skills/decision-log/decisions.sh search '<entities>'` (structured register of settled forks from past plans). Inject any prior playbook / failed-assumption / RESOLVED fork into the spec prompt so it is not re-litigated.
 4. Pull recent retro signal (gap G36): If `.cfn-cache/retro-latest.md` exists, read it and flag hotspot overlap; if absent, skip this sub-step silently (do not search for retro output elsewhere). When the task touches a known hotspot file, flag it in the spec prompt so the plan accounts for the churn/fragility already observed there.

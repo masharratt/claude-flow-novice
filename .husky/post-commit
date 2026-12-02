@@ -1,7 +1,4 @@
 #!/bin/bash
-# Post-commit: update CodeSearch index for changed files
-HOOK="$HOME/.claude/hooks/cfn-post-commit-codesearch-index.sh"
-[ -x "$HOOK" ] && "$HOOK"
 
 # --- wiki-sync-hook (cfn-wiki): deterministic post-commit wiki regen. -------
 # Appended by cfn-wiki Phase 4; the codesearch block above is byte-preserved.

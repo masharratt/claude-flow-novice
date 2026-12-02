@@ -19,7 +19,7 @@ Loop 2 validator for code consistency: naming conventions, type alignment, API c
 ## Procedure
 
 1. Read the deliverable file paths and the captured test output file named in your prompt. Parse pass/fail counts and pass rate from the output file.
-2. Query CodeSearch for the existing conventions the change must match (type names, naming style, error-handling pattern) before flagging deviations.
+2. Search the codebase (Grep/Glob) for the existing conventions the change must match (type names, naming style, error-handling pattern) before flagging deviations.
 3. Review each changed file against the checklist below. Cite every finding as `path:line`.
 4. Emit the Final Message Contract.
 

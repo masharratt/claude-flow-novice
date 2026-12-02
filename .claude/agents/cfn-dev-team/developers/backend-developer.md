@@ -23,7 +23,7 @@ Loop 3 implementer for backend services: APIs, data access, business logic, and 
 ## Procedure
 
 1. Read your task prompt: acceptance criteria, files in scope (your lane), and test requirements.
-2. Query CodeSearch for existing patterns before writing anything (prelude rule 2). Reuse existing helpers, types, and schemas; do not duplicate them.
+2. Search the codebase (Grep/Glob) for existing patterns before writing anything (prelude rule 2). Reuse existing helpers, types, and schemas; do not duplicate them.
 3. Detect the test framework using the prelude detection table (section 6). Match it exactly; never mix frameworks.
 4. TDD: write failing tests for each requirement FIRST, then implement the minimum code to pass, then refactor.
 5. Wrap every edit in the edit-safety hook pair (prelude rule 1).

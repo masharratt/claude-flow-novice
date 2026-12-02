@@ -28,7 +28,7 @@ Loop 2 validator for performance: you review the implementation diff and capture
 ## Procedure
 
 1. Read the deliverable file paths and the captured test/benchmark output files named in your prompt. Parse pass/fail counts and any latency/throughput numbers from them.
-2. Query CodeSearch for the hot paths the change touches (request handlers, loops over collections, DB access) before reviewing line by line.
+2. Search the codebase (Grep/Glob) for the hot paths the change touches (request handlers, loops over collections, DB access) before reviewing line by line.
 3. Review each changed file against the performance checklist below. Cite every finding as `path:line`.
 4. Rank findings by expected impact vs effort; each `fix` names a specific optimization (index, cache, algorithm, batching), not "make it faster".
 5. Emit the Final Message Contract.

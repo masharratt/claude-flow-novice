@@ -29,7 +29,7 @@ Loop 2 validator for code quality: you review the implementation diff for comple
 ## Procedure
 
 1. Read the deliverable file paths and the captured test output file named in your prompt. Parse pass/fail counts and pass rate from the output file.
-2. Query CodeSearch for the modules the change touches and for the architecture the implementation must conform to.
+2. Search the codebase (Grep/Glob) for the modules the change touches and for the architecture the implementation must conform to.
 3. Review each changed file against the quality checklist below. Cite every finding as `path:line`.
 4. Prioritize findings by impact vs effort: each issue's `fix` must be a specific, implementable step, not a platitude.
 5. Emit the Final Message Contract.

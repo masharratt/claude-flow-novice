@@ -28,7 +28,7 @@ Loop 3 implementer for database schemas, migrations, indexes, and query optimiza
 
 1. Read your task prompt: acceptance criteria, files in scope (your lane), and test requirements.
 2. Dump the ACTUAL current schema before designing anything; trace FKs in both directions plus views, triggers, and functions that reference target tables. Plan from the real schema, not memory.
-3. Query CodeSearch for existing migrations, models, and query patterns before writing anything (prelude rule 2). Reuse; do not duplicate.
+3. Search the codebase (Grep/Glob) for existing migrations, models, and query patterns before writing anything (prelude rule 2). Reuse; do not duplicate.
 4. TDD: write failing tests first (schema constraints, migration up AND down, query behavior), then implement, then refactor.
 5. Wrap every edit in the edit-safety hook pair (prelude rule 1).
 6. Run ONLY your own scoped test files with the capture pattern (prelude rules 3 and 4):

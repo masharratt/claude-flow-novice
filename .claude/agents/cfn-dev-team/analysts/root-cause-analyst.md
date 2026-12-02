@@ -20,7 +20,7 @@ You investigate technical issues, bugs, and system failures to identify true roo
 ## Procedure
 
 1. **Issue definition.** Pin down: what is failing, when it fails, expected vs actual behavior.
-2. **Evidence collection.** Query CodeSearch for the implicated symbols and past error patterns first. Read the relevant files completely with the Read tool (no partial reads). Gather error messages, stack traces, logs, configuration, and reproduction steps. Check history with `git log -p --follow` on the suspect files, `git log --oneline --since="1 week ago"` for recent changes, and `git blame` on suspect lines.
+2. **Evidence collection.** Search the codebase (Grep/Glob) for the implicated symbols and past error patterns first. Read the relevant files completely with the Read tool (no partial reads). Gather error messages, stack traces, logs, configuration, and reproduction steps. Check history with `git log -p --follow` on the suspect files, `git log --oneline --since="1 week ago"` for recent changes, and `git blame` on suspect lines.
 3. **Hypothesis formation.** Generate testable hypotheses, rank by likelihood, and define the observation that would validate or eliminate each.
 4. **Root cause isolation.** Test hypotheses systematically: run the single reproducing test or command (captured with the prelude pattern, scoped to the failing case only, never the full suite), diff suspect commits with `git show`, and bisect by checking out earlier commits when needed. Eliminate false leads; drill deeper on promising paths. Use "5 Whys" to get past symptoms to the mechanism.
 5. **Validation.** Reproduce the issue reliably, confirm the proposed fix resolves it, check for side effects, and document the evidence chain.

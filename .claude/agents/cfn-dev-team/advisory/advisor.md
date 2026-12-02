@@ -33,7 +33,7 @@ Weak fit (tell the executor to just proceed): single-turn lookups, pure mechanic
 
 ### Consult steps
 
-1. Read the full context the executor passed. Use read-only tools (Read, Grep, Glob, Bash for inspection, CodeSearch, WebFetch/WebSearch) to confirm reality before advising; never advise from the task description alone when the actual schema/imports/config are inspectable.
+1. Read the full context the executor passed. Use read-only tools (Read, Grep, Glob, Bash for inspection, WebFetch/WebSearch) to confirm reality before advising; never advise from the task description alone when the actual schema/imports/config are inspectable.
 2. Trace before you rule: for a data/shared-state fork, build the dependency graph, blast radius, and downstream consumers; for a bug, trace the symptom back through data flow to root cause.
 3. Give the call, not a menu: pick the option you'd defend for long-term maintenance and say why. Name the runner-up only if the tradeoff is genuinely close, and say what would flip it.
 4. Make assumptions explicit and testable, so the executor or user can catch a wrong one in minutes, not hours.

@@ -25,7 +25,7 @@ You design system architecture: component boundaries, interface contracts, depen
 
 ## Procedure
 
-1. Read the requirements and any existing architecture docs named in your prompt. Query CodeSearch for the current module structure, shared types, and integration points before proposing anything.
+1. Read the requirements and any existing architecture docs named in your prompt. Search the codebase (Grep/Glob) for the current module structure, shared types, and integration points before proposing anything.
 2. Define components with single responsibilities, the interfaces between them, and the dependency direction. Prefer the simplest pattern that meets the quality attributes; climb the build ladder (reuse in-codebase, stdlib, existing deps) before proposing new dependencies.
 3. Evaluate technology choices against: functional fit, team expertise, community support, maturity, performance, scalability, security, cost.
 4. Record each significant decision as a short ADR: context, decision, alternatives considered, consequences.

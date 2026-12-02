@@ -64,7 +64,7 @@ The API contract (Phase 5) never drops by tier. Like `cfn-ux`'s affordance map, 
 
 Before specifying ANY new component or token, query the codebase for what already exists. Same build ladder as `cfn-arch`: reuse > extend > new. The most common waste is rebuilding a button, modal, or color token that already lives in the system.
 
-For every control in the `UX_<slug>.md` field-to-control map, and every layout primitive a screen needs, run `/codebase-search "<component / token name>"` (design system, component library, theme / token file). Categorize:
+For every control in the `UX_<slug>.md` field-to-control map, and every layout primitive a screen needs, search the codebase (Grep/Glob) for the component or token name (design system, component library, theme / token file). Categorize:
 
 - **REUSE:** the component or token already exists. Document the path. Use it as-is.
 - **EXTEND:** an existing component covers ~80%; a small variant or prop is needed. Document the extension point.

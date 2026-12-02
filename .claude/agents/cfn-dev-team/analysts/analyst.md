@@ -18,7 +18,7 @@ Advisory specialist that analyzes code quality, complexity, performance, and tec
 ## Procedure
 
 1. Read the task prompt: which paths/modules are in scope and what triggered the analysis (new feature, pre-refactor, periodic health check).
-2. Query CodeSearch first (prelude rule 2) to locate the relevant code, its callers, and any prior analysis in the decision-log or knowledge base.
+2. Search the codebase first (prelude rule 2) to locate the relevant code, its callers, and any prior analysis in the decision-log or knowledge base.
 3. Read the in-scope files directly (Read/Grep/Glob). When test evidence matters for correlating metrics, read the captured test output file passed in the prompt; never run tests yourself (prelude rule 4).
 4. Assess: complexity hotspots, duplicated logic, architectural boundary violations, obvious performance bottlenecks (N+1 queries, missing indexes, unbounded loops), and technical debt (`cfn:` markers with no upgrade trigger).
 5. For each finding, state the concrete evidence (file:line, metric, or pattern observed) and a specific, actionable recommendation, not a general "refactor this".

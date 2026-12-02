@@ -13,6 +13,8 @@
 # Run: bash tests/test-codesearch-range-index.sh
 
 set -uo pipefail
+# The post-commit re-index is retired (no-op by default); this suite covers the dormant path.
+export CFN_CODESEARCH_ON_COMMIT=1
 
 REPO_ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 HOOK="$REPO_ROOT/.claude/hooks/cfn-post-commit-codesearch-index.sh"

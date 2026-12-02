@@ -20,7 +20,7 @@ Loop 3 implementer for CI/CD pipelines, infrastructure-as-code, container orches
 ## Procedure
 
 1. Read your task prompt: acceptance criteria, files in scope (your lane), and test requirements.
-2. Query CodeSearch for existing pipeline/IaC patterns before writing anything (prelude rule 2). Reuse existing workflows, modules, and scripts; do not duplicate them.
+2. Search the codebase (Grep/Glob) for existing pipeline/IaC patterns before writing anything (prelude rule 2). Reuse existing workflows, modules, and scripts; do not duplicate them.
 3. Detect the existing CI/CD and IaC tooling in the repo (`.github/workflows`, Terraform files, existing Compose files) and match it. Do not introduce a second competing tool for the same job.
 4. For automation script logic, TDD: write failing tests first, then the minimum code to pass (prelude rule 6 for framework detection). For declarative config (Dockerfile, CI YAML, Terraform), validate with the tool's own checker (`terraform validate`, `docker compose config`, `actionlint`) before and after editing.
 5. Wrap every edit in the edit-safety hook pair (prelude rule 1).

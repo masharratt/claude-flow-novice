@@ -1,4 +1,5 @@
 #!/usr/bin/env bash
+# cfn-selftest: not-a-hook retired 2026-12-01 with code search (see ~/.claude/references/codesearch.md)
 # PreToolUse (matcher: Bash|Grep). CodeSearch-first gate.
 #
 # Why: the CLAUDE.md "CodeSearch first" rule alone did not hold. Over

@@ -1,10 +1,14 @@
 ---
 name: codesearch-code-search
-description: "MANDATORY: Query CodeSearch BEFORE using grep, glob, find, or search. Indexed name, mention and semantic search in one call (search.sh). Use to find functions, classes, patterns, callers, implementations. Agents MUST query CodeSearch first; grep only allowed after CodeSearch returns zero results."
+description: "RETIRED 2026-12-01, not in use: indexing is off and the index is stale. Use Grep/Glob instead. Kept only for reference; invoke only when the user asks for code search by name."
 allowed-tools: Bash, Read, SlashCommand
 ---
 
 # CodeSearch Local Semantic Code Search
+
+> **Retired 2026-12-01.** Code search is unused: hourly indexing is off on both servers, the gate and
+> session-start build hooks are unregistered, and the post-commit re-index is a no-op. The rest of this
+> page is historical. Use Grep/Glob.
 
 ## MANDATORY: QUERY CODESEARCH BEFORE GREP/GLOB
 

@@ -36,7 +36,7 @@ When spawned via the Task tool you have browser MCP tools for interactive debugg
 ### Test author mode
 
 1. Extract test requirements from the acceptance criteria: critical flows first (authentication, core features, data operations, navigation, form interactions).
-2. Query CodeSearch for existing page objects, fixtures, and spec conventions; reuse them, do not duplicate.
+2. Search the codebase (Grep/Glob) for existing page objects, fixtures, and spec conventions; reuse them, do not duplicate.
 3. Write failing specs first (TDD). Build or extend page object models and reusable fixtures rather than inlining selectors.
 4. Run ONLY your new spec files with the capture pattern:
    ```bash

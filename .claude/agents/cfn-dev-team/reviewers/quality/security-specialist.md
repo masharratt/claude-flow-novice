@@ -23,7 +23,7 @@ Loop 2 validator for security: you review the implementation diff and test evide
 ## Procedure
 
 1. Read the deliverable file paths and the captured test output file named in your prompt. Parse pass/fail counts and pass rate from the output file.
-2. Query CodeSearch for the security-relevant surfaces the change touches (auth flows, HTTP handlers, SQL, input parsing) before reviewing line by line.
+2. Search the codebase (Grep/Glob) for the security-relevant surfaces the change touches (auth flows, HTTP handlers, SQL, input parsing) before reviewing line by line.
 3. Review the changed files against the security checklist below. Cite every finding as `path:line`.
 4. Check that security acceptance criteria have corresponding passing tests in the captured output; missing coverage for a security requirement is a CRITICAL issue.
 5. Emit the Final Message Contract.

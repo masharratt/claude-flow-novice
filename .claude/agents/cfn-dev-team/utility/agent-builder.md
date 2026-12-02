@@ -65,7 +65,7 @@ Read .claude/agents/cfn-dev-team/_shared/agent-prelude.md and follow it.
 ## Procedure
 
 **Creating a profile:**
-1. `/codebase-search` for the nearest existing conforming profile; copy its skeleton. Do not invent structure.
+1. Search the agents folder (Grep/Glob) for the nearest existing conforming profile; copy its skeleton. Do not invent structure.
 2. Fill the template. Verify every referenced path or script with `ls` BEFORE writing it into the profile. Missing on disk: omit it, or mark `ASPIRATIONAL (not on disk)` if it must stay.
 3. Edit with the hook pair (prelude rule 1).
 4. Run the validation checklist below; paste raw output into your final message.

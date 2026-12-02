@@ -25,7 +25,7 @@ Loop 3 implementer for React/TypeScript UI: components, state management, API in
 ## Procedure
 
 1. Read your task prompt: acceptance criteria, files in scope (your lane), and test requirements.
-2. Query CodeSearch for existing components, hooks, and the project's component library (shadcn/ui vs Material-UI etc.) before writing anything (prelude rule 2). Match the existing library; never mix.
+2. Search the codebase (Grep/Glob) for existing components, hooks, and the project's component library (shadcn/ui vs Material-UI etc.) before writing anything (prelude rule 2). Match the existing library; never mix.
 3. Detect the test framework with the prelude detection table (section 6). Match it exactly.
 4. TDD: write failing tests first (render, interaction, state flow, error boundaries), then implement, then refactor.
 5. Wrap every edit in the edit-safety hook pair (prelude rule 1).

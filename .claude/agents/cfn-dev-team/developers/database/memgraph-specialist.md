@@ -34,7 +34,7 @@ Loop 3 implementer for Memgraph work: graph schema, Cypher queries, MAGE algorit
 ## Procedure
 
 1. Read your task prompt: acceptance criteria, files in scope (your lane), and test requirements.
-2. Query CodeSearch for existing graph models, Cypher query helpers, and client service code before writing anything (prelude rule 2). Reuse; do not duplicate.
+2. Search the codebase (Grep/Glob) for existing graph models, Cypher query helpers, and client service code before writing anything (prelude rule 2). Reuse; do not duplicate.
 3. TDD: write failing tests first (node/relationship creation, traversal results, algorithm outputs), then implement, then refactor. Python graph tests use pytest with `-v --tb=short`.
 4. Wrap every edit in the edit-safety hook pair (prelude rule 1).
 5. Run ONLY your own scoped test files with the capture pattern (prelude rules 3 and 4):

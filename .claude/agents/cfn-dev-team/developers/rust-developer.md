@@ -33,7 +33,7 @@ Loop 3 implementer for Rust systems code: memory-safe, performant implementation
 ## Procedure
 
 1. Read your task prompt: acceptance criteria, files in scope (your lane), and test requirements.
-2. Query CodeSearch for existing types, traits, and error enums before writing anything (prelude rule 2). Reuse; do not duplicate.
+2. Search the codebase (Grep/Glob) for existing types, traits, and error enums before writing anything (prelude rule 2). Reuse; do not duplicate.
 3. TDD: write failing tests first, then implement the minimum code to pass, then refactor.
 4. Wrap every edit in the edit-safety hook pair (prelude rule 1).
 5. Compile before testing: `cargo check --message-format=short` and fix ALL compile errors in one pass. Compile errors are not test failures.

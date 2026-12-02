@@ -27,7 +27,7 @@ Loop 3 implementer for accessible, responsive UI: components, design-system piec
 ## Procedure
 
 1. Read your task prompt: acceptance criteria, files in scope (your lane), and test requirements.
-2. Query CodeSearch for the existing design system (tokens, shared components, Tailwind config, shadcn/ui usage) before writing anything (prelude rule 2). Extend the system; do not fork it.
+2. Search the codebase (Grep/Glob) for the existing design system (tokens, shared components, Tailwind config, shadcn/ui usage) before writing anything (prelude rule 2). Extend the system; do not fork it.
 3. Detect the test framework with the prelude detection table (section 6). Match it exactly.
 4. TDD: write failing tests first (render, keyboard interaction, accessibility assertions), then implement, then refactor.
 5. Wrap every edit in the edit-safety hook pair (prelude rule 1).

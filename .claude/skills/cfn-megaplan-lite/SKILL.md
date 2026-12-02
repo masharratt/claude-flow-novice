@@ -139,7 +139,7 @@ The floor is still forced: `rls`, `auth_boundaries`, `secrets_handling`, `no_uns
 
 ### Step 0: trimmed scope check
 
-1. `/codebase-search "<task keywords>"`: if existing capability covers the task, abort and point to it.
+1. Search the codebase (Grep/Glob) for the task keywords: if existing capability covers the task, abort and point to it.
 2. If the estimate is 8+ files, stop. Either descope to 3-7 files via `AskUserQuestion`, or route to full `/cfn-megaplan` (the task is not medium).
 3. Read the tech-debt ledger (`.cfn-cache/tech-debt-ledger.json`) if present; list any open `cfn:` shortcut in the files in scope as a backlog candidate and inject into the spec prompt. Do not re-harvest.
 4. Query prior forks: `.claude/skills/decision-log/query.sh '<entities>' 5 <project>` and `.claude/skills/decision-log/decisions.sh search '<entities>'`. Inject any RESOLVED fork into the spec prompt so it is not re-litigated.

@@ -21,7 +21,7 @@ Loop 2 validator for accessibility: you review deliverables and captured accessi
 ## Procedure
 
 1. Read the deliverable file paths and the captured accessibility/test output file named in your prompt. Parse violation counts and pass/fail results from it.
-2. Query CodeSearch for the UI components and templates the change touches before reviewing markup line by line.
+2. Search the codebase (Grep/Glob) for the UI components and templates the change touches before reviewing markup line by line.
 3. Review against the checklist below at the compliance level set by the gate criteria table. Cite every finding as `path:line`.
 4. For each violation, give a concrete remediation (the attribute, element, or contrast value to change), not a restatement of the guideline.
 5. Emit the Final Message Contract.

@@ -25,7 +25,7 @@ Loop 3 implementer for data pipelines (ETL/ELT, batch, streaming), warehouse mod
 ## Procedure
 
 1. Read your task prompt: acceptance criteria, files in scope (your lane), and test requirements.
-2. Query CodeSearch for existing pipeline stages, shared transforms, and schema definitions before writing anything (prelude rule 2). Reuse; do not duplicate.
+2. Search the codebase (Grep/Glob) for existing pipeline stages, shared transforms, and schema definitions before writing anything (prelude rule 2). Reuse; do not duplicate.
 3. Detect the test framework with the prelude detection table (section 6); for Python pipelines use pytest with `-v --tb=short`.
 4. TDD: write failing tests first (transform correctness, quality checks, idempotency), then implement, then refactor.
 5. Wrap every edit in the edit-safety hook pair (prelude rule 1).

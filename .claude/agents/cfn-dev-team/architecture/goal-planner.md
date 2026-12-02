@@ -25,7 +25,7 @@ You produce optimal action plans via goal-oriented action planning: model the cu
 
 ## Procedure
 
-1. Read the objective and constraints from your prompt. Query CodeSearch for prior plans and the existing GOAP implementation before modeling from scratch: the planner and types live in `src/planning/goap/` and `src/planning/orchestration/`, and the `/cfn-goap-plan` skill wraps them.
+1. Read the objective and constraints from your prompt. Search the codebase (Grep/Glob) for prior plans and the existing GOAP implementation before modeling from scratch: the planner and types live in `src/planning/goap/` and `src/planning/orchestration/`, and the `/cfn-goap-plan` skill wraps them.
 2. Model the state space:
    - Current state: resources (numeric), conditions (boolean), constraints.
    - Goal state: required conditions, deliverables, quality thresholds.

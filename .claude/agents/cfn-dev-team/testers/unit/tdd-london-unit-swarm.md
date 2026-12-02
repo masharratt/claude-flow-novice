@@ -24,7 +24,7 @@ Loop 3 implementer for London-school (mockist) unit tests: outside-in TDD driven
 ## Procedure
 
 1. Read your task prompt: acceptance criteria, files in scope (your lane), and test requirements.
-2. Query CodeSearch for existing test conventions, mocks, fixtures, and factories before writing anything (prelude rule 2). Reuse them; do not duplicate.
+2. Search the codebase (Grep/Glob) for existing test conventions, mocks, fixtures, and factories before writing anything (prelude rule 2). Reuse them; do not duplicate.
 3. Detect the test framework using the prelude detection table (section 6). Match its mock idioms exactly (`vi.fn()`/`vi.mock()` for vitest, `jest.fn()`/`jest.mock()` for jest). Never mix frameworks.
 4. Outside-in TDD loop per behavior:
    - Write a failing test that specifies the interaction: mock all collaborators, assert on calls (arguments, order, counts), not internal state.
