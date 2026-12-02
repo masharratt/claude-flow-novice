@@ -10,8 +10,8 @@ What is switched off, and how to turn each back on:
 | Hourly `codesearch-refresh` on vps and vps_personal | commented out in `crontab` | un-comment the line (backups in `~/crontab.bak-*`) |
 | `cfn-codesearch-gate.sh` (PreToolUse) | unregistered from `~/.claude/settings.json` on all machines | restore from `settings.json.bak-*` |
 | `cfn-SessionStart-cfn-build-codesearch.sh` | unregistered from desktop settings | restore from `settings.json.bak-*` |
+| vps_personal `refresh-mdtwii.sh` (every 30 min, MDTWII) | commented out in `crontab` | un-comment the line (backups in `~/crontab.bak-*`) |
 | `cfn-post-commit-codesearch-index.sh` (called by ~28 repos' post-commit) | exits at once | `CFN_CODESEARCH_ON_COMMIT=1` |
 
-Still running: vps_personal's `refresh-mdtwii.sh` (every 30 min, MDTWII only), left for that fleet.
 
 Use Grep for names and strings, Glob for file names.
