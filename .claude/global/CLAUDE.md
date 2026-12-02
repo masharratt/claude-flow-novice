@@ -152,5 +152,6 @@ Every commit updates `readme/feature-status.md` and `readme/state-machines.md` (
 | Shell safety | `~/.claude/references/shell-safety.md` | rewriting a file from the shell, replacing a running script, backups across sandboxes, killing processes |
 | Desktop operations | `~/.claude/references/desktop-operations.md` | desktop heat, swap, sensor, TCP, stale-session or session-PID diagnosis |
 | Desktop disks (WSL) | `~/.claude/references/desktop-disks.md` | disk space low, big caches or build output, moving data, WSL disk attach/shrink/grow |
+| Video toolkit (music-timed video) | `~/.claude/references/video-toolkit.md` | making any video, clip, animation or music-timed edit |
 
 @RTK.md
