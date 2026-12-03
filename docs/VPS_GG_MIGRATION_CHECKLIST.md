@@ -7,6 +7,42 @@ it went quiet (minutes of slower and slower commands) point to a hang, not a net
 Never put credentials, IPs or tokens in this file (public repo). Creds for the new box go in the
 CFN `.env` under a new `VPS_GG_*` prefix, like `VPS_PERSONAL_*`.
 
+## Target layout (decided 2026-12-03, provider still open)
+
+Measured on the old box: Claude sessions use 0-4% of a core and 0.4-1.2 GB each; the load came
+from local Supabase stacks (9-11 containers each, all day), parallel pre-push checks, test runs
+and the code-search indexer. So the dev box is sized for memory, and heavy runs go elsewhere.
+
+| Box | Size | Runs | Est. cost |
+|---|---|---|---|
+| n8n box | 2-4 vCPU, 4-8 GB | n8n + its Postgres, caddy, openwa, voice line | ~$10-30/mo (small plans not yet priced) |
+| Dev box | 8 dedicated vCPU, 32 GB (e.g. Hetzner CCX33, US West) | gg-desk, lanes, main Supabase stack | ~$175/mo incl. ~200 GB volume |
+| Burst | resize dev box to 16 vCPU / 64 GB (CPU+RAM only, so it can shrink back) | heavy parallel weeks | ~EUR 0.38/h while resized |
+| CI | GitHub-hosted runners | full test suite, typecheck, build on push/PR | see below |
+
+Rules for the dev box:
+- [ ] At most 2 Supabase stacks at once (main + one lane); lane stacks with `[analytics] enabled = false`.
+- [ ] Pre-push gates run only fast checks (lint of changed files, unit tests); the full suite runs
+      on GitHub. Cap concurrent pre-push runs across lanes.
+- [ ] Code search stays off.
+
+### CI on GitHub (checked 2026-12-03)
+
+- gg-all-projects already has CI (`ci.yml`, `curve26.yml`, `pr-checks.yml`, `uptime.yml`), but
+  it is barely used: 73 runs and ~29 billable minutes from 2026-11-13 to 2026-12-03 (most jobs
+  skip). The real testing happened in local pre-push gates on the VPS.
+- Price: Linux 2-core hosted runner $0.006/min since the 2026-01-01 cut; private repos get the
+  plan's free quota first (Free 2,000 min/mo, Pro 3,000; gg-michael's plan not visible to us).
+- Estimate (unmeasured: time one full suite on a runner first): 10 pushes/day x 15 min = ~4,500
+  min/mo, ~$15/mo after the free quota; even 3x that is under $60/mo.
+- Catch: `test:db` needs a database. Run Supabase/Postgres in the job (Docker service) or keep the
+  DB suite on the dev box. Integration tests need their secrets added as repo secrets.
+- Catch: feedback is slower (minutes per push). Lanes should push and keep working, not wait.
+- Alternative: a self-hosted runner on the burst-sized dev box (no per-minute fee today; GitHub
+  postponed its planned $0.002/min self-hosted charge).
+- [ ] Time one full `pnpm test` + typecheck + build on a GitHub runner; record minutes here.
+- [ ] Move the full suite into `ci.yml` on push to lane branches; trim the pre-push gate.
+
 ## 0. Get at the old disk (blocks sections 3-5)
 
 - [ ] Contabo panel: open the VNC console, note what the screen shows (OOM, kernel panic, login).
@@ -67,10 +103,10 @@ Same recipe as `vps_personal` (2026-11-05):
 
 Each: stop on the old box first if it is up, copy the data volume, start on the new box, check it.
 
-- [ ] n8n (`n8n-n8n-1`, `n8n-db-1`, `n8n-caddy-1`, runners, runner relay): database volume,
+- [ ] n8n, to its own small box (`n8n-n8n-1`, `n8n-db-1`, `n8n-caddy-1`, runners, runner relay): database volume,
       encryption key in its env, caddy certs, the public hostname's DNS record.
-- [ ] openwa (`openwa-api`): session data so WhatsApp does not need a new QR pairing.
-- [ ] gg voice line (`gg-voice-line-kokoro-1`, `-speaches-1`): models and config.
+- [ ] openwa (`openwa-api`), on the n8n box: session data so WhatsApp does not need a new QR pairing.
+- [ ] gg voice line, on the n8n box (`gg-voice-line-kokoro-1`, `-speaches-1`): models and config.
 - [ ] Local curve26 Supabase (main stack): only if its data matters; lane copies (s1-s6) and
       scratch databases can be rebuilt. Keep `[analytics] enabled = false` on lane copies.
 - [ ] dispatch-runner (`scripts/dispatch-runner/follow.ts`) and any other long-running node process
