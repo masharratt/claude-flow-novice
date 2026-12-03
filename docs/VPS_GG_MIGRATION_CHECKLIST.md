@@ -42,6 +42,30 @@ Rules for the dev box:
   postponed its planned $0.002/min self-hosted charge).
 - [ ] Time one full `pnpm test` + typecheck + build on a GitHub runner; record minutes here.
 - [ ] Move the full suite into `ci.yml` on push to lane branches; trim the pre-push gate.
+- Self-hosted runner on the dev box: dropped. It is not throwaway, so code it runs would persist
+  there and see everything on the box (GitHub advises against it for untrusted code).
+
+### Security: the dev box is the blast zone (required before go-live, decided 2026-12-03)
+
+Goal: if malicious code runs (a bad npm package, a poisoned dependency, generated code), it lands
+on the dev box and stops there, never reaching Michael's computers, live services or his accounts.
+
+- [ ] **1. Dev box cannot reach personal devices.** Tailscale ACL: tag the dev box (`tag:dev`),
+      allow desktop/laptop -> `tag:dev` (ssh, dev ports), and no rule from `tag:dev` to personal
+      devices or to the n8n box except what n8n needs to call (if anything). Test from the dev box:
+      ssh/ping to the desktop must fail. Also check `vps_personal` gets the same treatment.
+- [ ] **2. No production secrets on the dev box.** Production credentials live on the n8n box or in
+      deploy-platform settings (Vercel/Fly/Supabase). Dev `.env` files hold test or scoped,
+      low-privilege keys only. Inventory every `.env` copied in section 4 against this rule.
+- [ ] **3. Narrow GitHub access.** The dev box pushes with per-repo deploy keys (write) or a
+      fine-grained token limited to the gg repos, never a key for the whole account.
+- [ ] **4. Locked-down CI.** Every workflow sets `permissions: contents: read` unless a job needs
+      more; test jobs get test-only secrets; third-party actions pinned by commit; no
+      `pull_request_target` on untrusted code.
+- [ ] **5. n8n on its own box** (see layout), holding the live workflow credentials; the dev box
+      gets no ssh or database access to it.
+- [ ] Also: the mailbox login on the dev box is its own host login (already the pattern), and the
+      Claude/Codex logins there are treated as exposed if the box is ever compromised.
 
 ## 0. Get at the old disk (blocks sections 3-5)
 
