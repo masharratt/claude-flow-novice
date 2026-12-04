@@ -252,7 +252,9 @@ case "$cmd" in
         # scripted screen. The typed launch line is not echoed.
         # FLEET_STUB_SWALLOW=1 scripts a TUI that eats the prompt (no echo).
         shift; lit=0
-        while [ $# -gt 0 ]; do case "$1" in -t) shift 2 ;; -l) lit=1; shift ;; *) break ;; esac; done
+        # "--" ends options (tui-prompt.sh sends -l -- TEXT); treating it as the
+        # text recorded "--" as the prompt and failed every landing check.
+        while [ $# -gt 0 ]; do case "$1" in -t) shift 2 ;; -l) lit=1; shift ;; --) shift; break ;; *) break ;; esac; done
         d="${FLEET_CAPTURE_DIR:-}"
         if [[ -n $d && -d $d && -n $tgt ]]; then
             if [ "$lit" = 1 ]; then
