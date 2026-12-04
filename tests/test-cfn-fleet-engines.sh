@@ -141,7 +141,7 @@ test_registry_seed_and_fields(){
     && [ "$banner" = "Claude Team|Claude Pro|Claude Max" ] \
     && ok "claude-sub banner_regex (unspaced | survives the split)" || no "claude-sub banner: '$banner'"
   set=$(fleet_engine_get set claude-sub 2>/dev/null) \
-    && [ -z "$set" ] && ok "claude-sub set field empty" || no "claude-sub set: '$set'"
+    && [ "$set" = "CFN_ROLE=worker" ] && ok "claude-sub set marks the lane a worker (main-chat layer skipped)" || no "claude-sub set: '$set'"
 
   bin=$(fleet_engine_get bin glm 2>/dev/null) \
     && [ "$bin" = '$HOME/.claude/cfn-scripts/zai-fence.sh' ] \
@@ -151,7 +151,7 @@ test_registry_seed_and_fields(){
     && [ "$args" = "claude --model glm-5.3-flash --permission-mode bypassPermissions" ] \
     && ok "glm args" || no "glm args: '$args'"
   set=$(fleet_engine_get set glm 2>/dev/null) \
-    && [ "$set" = "ANTHROPIC_BASE_URL=https://api.z.ai/api/anthropic,ANTHROPIC_AUTH_TOKEN=\$FLEET_ZAI_TOKEN,CLAUDE_CODE_DISABLE_UNKNOWN_MODEL_WINDOW_ENFORCEMENT=1" ] \
+    && [ "$set" = "ANTHROPIC_BASE_URL=https://api.z.ai/api/anthropic,ANTHROPIC_AUTH_TOKEN=\$FLEET_ZAI_TOKEN,CLAUDE_CODE_DISABLE_UNKNOWN_MODEL_WINDOW_ENFORCEMENT=1,CFN_ROLE=worker" ] \
     && ok "glm set list keeps \$FLEET_ZAI_TOKEN reference + z.ai endpoint" \
     || no "glm set: '$set'"
   unset=$(fleet_engine_get unset glm 2>/dev/null) \
@@ -214,12 +214,12 @@ test_resolve_set(){
 
   call_fn fleet_engine_resolve_set glm
   [ "$RC" -eq 0 ] && ok "glm resolve exits 0" || no "glm resolve rc=$RC err=$ERR"
-  [ "$OUT" = "$(printf 'ANTHROPIC_BASE_URL=https://api.z.ai/api/anthropic\nANTHROPIC_AUTH_TOKEN=zai-test-tok-123\nCLAUDE_CODE_DISABLE_UNKNOWN_MODEL_WINDOW_ENFORCEMENT=1')" ] \
+  [ "$OUT" = "$(printf 'ANTHROPIC_BASE_URL=https://api.z.ai/api/anthropic\nANTHROPIC_AUTH_TOKEN=zai-test-tok-123\nCLAUDE_CODE_DISABLE_UNKNOWN_MODEL_WINDOW_ENFORCEMENT=1\nCFN_ROLE=worker')" ] \
     && ok "glm resolve: literal endpoint + resolved token + flag, registry order" \
     || no "glm resolve out: '$OUT'"
 
   call_fn fleet_engine_resolve_set claude-sub
-  [ "$RC" -eq 0 ] && [ -z "$OUT" ] && ok "claude-sub resolve: empty set -> no output" \
+  [ "$RC" -eq 0 ] && [ "$OUT" = "CFN_ROLE=worker" ] && ok "claude-sub resolve: worker marker only" \
     || no "claude-sub resolve rc=$RC out='$OUT'"
   call_fn fleet_engine_resolve_set codex
   [ "$RC" -eq 0 ] && [ -z "$OUT" ] && ok "codex resolve: empty set -> no output" \

@@ -1,6 +1,6 @@
 ---
 name: cfn-decide
-description: "DECISIONS phase. Extract every meaningful tradeoff fork from the spec, force blocking forks to the user before the plan locks, write a decision register, score design alternatives, and append resolved decisions to the decision log so future plans can query them. Use after cfn-spec, in parallel with cfn-pseudo."
+description: "Megaplan phase: list tradeoff forks from the spec, put blocking ones to the user, record decisions."
 version: 1.0.0
 tags: [planning, megaplan, decisions, tradeoffs, decision-log, alternatives]
 status: production

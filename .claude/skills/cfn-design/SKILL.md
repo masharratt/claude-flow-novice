@@ -1,6 +1,6 @@
 ---
 name: cfn-design
-description: "Visual / layout / design-system / accessibility / i18n + external API-contract design phase. Layers on cfn-ux: cfn-ux decides which control a field gets and its states/flows; cfn-design decides how it LOOKS, the layout, design-system reuse (DRY for components + tokens), full accessibility, localization, and the shared API contract the UI calls. Use after cfn-ux when the build has a frontend."
+description: "Megaplan phase: visual layout, design-system reuse, accessibility, i18n and the UI API contract. Use after cfn-ux."
 version: 1.0.0
 tags: [planning, design, visual, layout, design-system, accessibility, a11y, i18n, api-contract, frontend, megaplan]
 status: production

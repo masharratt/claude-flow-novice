@@ -602,7 +602,7 @@ test_spawn_dry_run_engine_plan() {
     assert_equals "0" "$FLEET_RC" "dry-run with --engine glm exits 0"
     assert_contains "$FLEET_OUT" "PLAN engine WS01 engine=glm bin=\$HOME/.claude/cfn-scripts/zai-fence.sh " "engine plan names ws and the fence wrapper bin"
     assert_contains "$FLEET_OUT" \
-        "set=ANTHROPIC_BASE_URL,ANTHROPIC_AUTH_TOKEN,CLAUDE_CODE_DISABLE_UNKNOWN_MODEL_WINDOW_ENFORCEMENT unset=" \
+        "set=ANTHROPIC_BASE_URL,ANTHROPIC_AUTH_TOKEN,CLAUDE_CODE_DISABLE_UNKNOWN_MODEL_WINDOW_ENFORCEMENT,CFN_ROLE unset=" \
         "glm set list is NAMES only"
     assert_contains "$FLEET_OUT" \
         "unset=ANTHROPIC_API_KEY,ANTHROPIC_DEFAULT_SONNET_MODEL,ANTHROPIC_DEFAULT_OPUS_MODEL,ANTHROPIC_DEFAULT_HAIKU_MODEL,ANTHROPIC_DEFAULT_FABLE_MODEL" \
@@ -615,8 +615,8 @@ test_spawn_dry_run_engine_plan() {
     run_fleet spawn WS01 --dry-run --engine claude-sub
     assert_equals "0" "$FLEET_RC" "dry-run with --engine claude-sub exits 0"
     assert_contains "$FLEET_OUT" \
-        "PLAN engine WS01 engine=claude-sub bin=claude set= unset=ANTHROPIC_AUTH_TOKEN,ANTHROPIC_API_KEY,ANTHROPIC_BASE_URL,ANTHROPIC_DEFAULT_SONNET_MODEL,ANTHROPIC_DEFAULT_OPUS_MODEL,ANTHROPIC_DEFAULT_HAIKU_MODEL,ANTHROPIC_DEFAULT_FABLE_MODEL" \
-        "claude-sub plan: nothing set, every relay var unset"
+        "PLAN engine WS01 engine=claude-sub bin=claude set=CFN_ROLE unset=ANTHROPIC_AUTH_TOKEN,ANTHROPIC_API_KEY,ANTHROPIC_BASE_URL,ANTHROPIC_DEFAULT_SONNET_MODEL,ANTHROPIC_DEFAULT_OPUS_MODEL,ANTHROPIC_DEFAULT_HAIKU_MODEL,ANTHROPIC_DEFAULT_FABLE_MODEL" \
+        "claude-sub plan: only the worker marker set, every relay var unset"
 
     run_fleet spawn WS01 --dry-run --engine codex
     assert_equals "0" "$FLEET_RC" "dry-run with --engine codex exits 0"

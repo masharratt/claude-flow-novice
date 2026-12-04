@@ -1,6 +1,6 @@
 ---
 name: cfn-pseudo
-description: "SPARC Pseudocode phase. Trace logic, enumerate branches, find failure paths, verify branch coverage BEFORE writing real code. Use after cfn-spec to catch logic gaps before implementation."
+description: "Megaplan phase: trace logic and branches, find failure paths before real code. Use after cfn-spec."
 version: 1.0.0
 tags: [planning, sparc, pseudocode, algorithm, logic, branch-coverage]
 status: production

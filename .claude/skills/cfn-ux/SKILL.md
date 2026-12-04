@@ -1,6 +1,6 @@
 ---
 name: cfn-ux
-description: "MUST BE USED for the interaction-design phase of any frontend build. Owns the full interaction experience: derives every UI control from its data binding (field-to-control derivation), per-field interaction (defaults, autofocus, validation timing), enumerates UI + edge states, maps single-task flows AND cross-screen journeys (wizards, onboarding, save/resume), confirmation/feedback/undo behavior, and role-based visibility. Kills the dropdown-as-textbox bug. Hands visual/responsive/copy to cfn-design and route structure to cfn-arch. Use after cfn-data, before cfn-design."
+description: "Megaplan phase: interaction design for frontend builds, controls derived from data, states and flows. Use after cfn-data."
 version: 1.0.0
 tags: [planning, ux, interaction-design, affordance, controls, states, flows, frontend]
 status: production

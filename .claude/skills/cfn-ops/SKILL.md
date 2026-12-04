@@ -1,6 +1,6 @@
 ---
 name: cfn-ops
-description: "Operations-design phase. Design the production surface UP FRONT: threat model (STRIDE), observability (logs/metrics/traces), rollout (flags/canary), success metrics/KPIs, failure modes (FMEA), capacity/cost, rollback rehearsal, runbook. Use in cfn-megaplan for beta+ tiers so 'how it runs in prod and how we know it worked' is designed, not review-checkboxed."
+description: "Megaplan phase: threat model, observability, rollout, failure modes and runbook for beta+ builds."
 version: 1.0.0
 tags: [planning, operations, observability, threat-model, rollout, canary, metrics, rollback, runbook, megaplan]
 status: production

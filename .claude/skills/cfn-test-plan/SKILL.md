@@ -1,6 +1,6 @@
 ---
 name: cfn-test-plan
-description: "Test-strategy phase of cfn-megaplan. Designs test depth properly: fixtures/test-data, the unit/integration/contract/e2e/load split, mocking strategy, and non-functional tests, instead of lumping everything into a vague red phase. Feeds Bar A (verifiable-done): every acceptance criterion becomes a concrete runnable check. Use after cfn-spec, cfn-arch, and (if frontend) cfn-ux."
+description: "Megaplan phase: test strategy, fixtures and the unit/integration/e2e split so every criterion gets a runnable check."
 version: 1.1.0
 tags: [planning, testing, test-strategy, fixtures, tdd, verifiable-done, megaplan]
 status: production

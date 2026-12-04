@@ -1,6 +1,6 @@
 ---
 name: cfn-arch
-description: "SPARC Architecture phase. Define component boundaries, interface contracts, integration points, DRY reuse BEFORE implementation. Use after cfn-spec and cfn-pseudo to lock structure, catch integration mismatches early."
+description: "Megaplan phase: component boundaries, interface contracts and reuse before implementation. Use after cfn-spec."
 version: 1.1.0
 tags: [planning, sparc, architecture, contracts, components, integration]
 status: production

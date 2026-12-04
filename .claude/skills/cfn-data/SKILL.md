@@ -1,6 +1,6 @@
 ---
 name: cfn-data
-description: "Forward database / data-layer design phase of the MegaPlan pipeline. Designs schema, indexes, RLS, migration up+down, lifecycle, concurrency, and privacy FORWARD instead of tracing them backward at review time. Emits the field-bindings table that cfn-ux consumes to derive UI controls. Use after cfn-spec + cfn-decide when the build touches a database."
+description: "Megaplan phase: schema, indexes, RLS, migrations and privacy designed up front. Use when the build touches a database."
 version: 1.1.0
 tags: [planning, megaplan, database, schema, rls, migration, data-layer, field-bindings]
 status: production

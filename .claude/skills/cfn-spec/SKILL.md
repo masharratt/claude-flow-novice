@@ -1,6 +1,6 @@
 ---
 name: cfn-spec
-description: "SPARC Specification phase. Make testable acceptance criteria, edge cases, pre/post conditions, invariants BEFORE planning implementation. Use when starting any non-trivial task to lock intent, surface ambiguity early."
+description: "Megaplan phase: testable acceptance criteria, edge cases and invariants before planning. Use to lock intent on non-trivial work."
 version: 1.1.0
 tags: [planning, sparc, specification, requirements, edge-cases]
 status: production

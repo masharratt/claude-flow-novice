@@ -1,6 +1,6 @@
 ---
 name: cfn-research
-description: "Pre-spec feasibility plus prior-art plus knowledge-base query. Resolves unknowns before planning so the spec is grounded in evidence, not assumption. Runs first (DAG level 1), only when the build has unknowns. Stops the pipeline from re-solving a solved problem or planning on a guess."
+description: "Megaplan phase 1: feasibility, prior art and knowledge-base lookup before the spec. Use when a build has unknowns."
 version: 1.0.0
 tags: [planning, research, feasibility, prior-art, knowledge-base, megaplan]
 status: production
