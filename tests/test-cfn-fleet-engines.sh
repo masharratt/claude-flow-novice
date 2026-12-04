@@ -148,8 +148,11 @@ test_registry_seed_and_fields(){
     && ok "glm bin is the zai-fence wrapper (z.ai workers sandboxed to their repo, 2026-10-10)" \
     || no "glm bin: '$bin'"
   args=$(fleet_engine_get args glm 2>/dev/null) \
-    && [ "$args" = "claude --model glm-5.3-flash --permission-mode bypassPermissions" ] \
-    && ok "glm args" || no "glm args: '$args'"
+    && [ "$args" = "claude --model glm-5.3-flash --permission-mode bypassPermissions --strict-mcp-config" ] \
+    && ok "glm args (--strict-mcp-config: no connected services in glm lanes, 2026-12-04)" || no "glm args: '$args'"
+  args=$(fleet_engine_get args glm-open 2>/dev/null) \
+    && [ "$args" = "claude --model glm-5.3-flash --permission-mode bypassPermissions --strict-mcp-config" ] \
+    && ok "glm-open args (--strict-mcp-config)" || no "glm-open args: '$args'"
   set=$(fleet_engine_get set glm 2>/dev/null) \
     && [ "$set" = "ANTHROPIC_BASE_URL=https://api.z.ai/api/anthropic,ANTHROPIC_AUTH_TOKEN=\$FLEET_ZAI_TOKEN,CLAUDE_CODE_DISABLE_UNKNOWN_MODEL_WINDOW_ENFORCEMENT=1,CFN_ROLE=worker" ] \
     && ok "glm set list keeps \$FLEET_ZAI_TOKEN reference + z.ai endpoint" \
