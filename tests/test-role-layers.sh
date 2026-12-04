@@ -16,6 +16,11 @@ CORE="$REPO_ROOT/.claude/global/CLAUDE.md"
 LAYER="$REPO_ROOT/.claude/global/layers/main-chat.md"
 ENGINES="$REPO_ROOT/.claude/cfn-config/engines.env"
 
+# shellcheck source=../.claude/cfn-scripts/lib/safe-rm.sh
+source "$REPO_ROOT/.claude/cfn-scripts/lib/safe-rm.sh" || exit 1  # cfn_safe_rm_tmp
+WORK="$(mktemp -d "${TMPDIR:-/tmp}/cfn-role-layers.XXXXXX")" || exit 1
+trap 'cfn_safe_rm_tmp "$WORK"' EXIT
+
 PASS=0
 FAIL=0
 ok()   { PASS=$((PASS + 1)); echo "ok: $1"; }
@@ -25,7 +30,7 @@ bad()  { FAIL=$((FAIL + 1)); echo "FAIL: $1"; }
 [ -f "$LAYER" ] && ok "main-chat layer exists" || bad "layer missing: $LAYER"
 
 # 1. main chat (no CFN_ROLE): layer text injected, exit 0, no stderr
-ERR=$(mktemp); OUT=$(echo '{"hook_event_name":"SessionStart","source":"startup"}' | env -u CFN_ROLE bash "$HOOK" 2>"$ERR"); RC=$?
+ERR="$WORK/err"; OUT=$(echo '{"hook_event_name":"SessionStart","source":"startup"}' | env -u CFN_ROLE bash "$HOOK" 2>"$ERR"); RC=$?
 [ "$RC" = 0 ] && ok "main: exit 0" || bad "main: exit $RC"
 [ ! -s "$ERR" ] && ok "main: no stderr" || bad "main: stderr: $(cat "$ERR")"
 case "$OUT" in *"Decision Protocol"*) ok "main: decision protocol injected" ;; *) bad "main: decision protocol missing" ;; esac
@@ -41,17 +46,15 @@ OUT=$(echo '{"hook_event_name":"SessionStart","source":"startup"}' | CFN_ROLE=wo
 [ -z "$OUT" ] && ok "worker: silent" || bad "worker: injected ${#OUT} chars"
 
 # 4. layer file missing: fail open with a one-line pointer, never stderr/exit!=0
-TMP=$(mktemp -d); mkdir -p "$TMP/hooks"; cp "$HOOK" "$TMP/hooks/"
+TMP="$WORK/copy"; mkdir -p "$TMP/hooks"; cp "$HOOK" "$TMP/hooks/"
 OUT=$(echo '{}' | env -u CFN_ROLE bash "$TMP/hooks/cfn-role-layer-inject.sh" 2>"$ERR"); RC=$?
 [ "$RC" = 0 ] && ok "missing layer: exit 0" || bad "missing layer: exit $RC"
 case "$OUT" in *"main-chat.md"*) ok "missing layer: pointer printed" ;; *) bad "missing layer: no pointer: $OUT" ;; esac
-rm -rf "$TMP" "$ERR"
 
 # 5. hook reached through a symlinked hooks dir (how ~/.claude/hooks works)
-TMP=$(mktemp -d); ln -s "$REPO_ROOT/.claude/hooks" "$TMP/hooks"
+TMP="$WORK/link"; mkdir -p "$TMP"; ln -s "$REPO_ROOT/.claude/hooks" "$TMP/hooks"
 OUT=$(echo '{}' | env -u CFN_ROLE bash "$TMP/hooks/cfn-role-layer-inject.sh" 2>/dev/null)
 case "$OUT" in *"Decision Protocol"*) ok "symlinked hooks dir resolves layer" ;; *) bad "symlinked hooks dir: layer not found" ;; esac
-rm -f "$TMP/hooks"; rmdir "$TMP"
 
 # 6. sizes: layer stays under the 10k-char hook-output cap; core stays small
 LB=$(wc -c < "$LAYER" 2>/dev/null || echo 0); CB=$(wc -c < "$CORE")

@@ -8,7 +8,8 @@ source tests/test-utils.sh
 SCRIPT="$PWD/.claude/cfn-scripts/repo-backup/gg-repo-backup.sh"
 command -v rclone >/dev/null || { echo "FAIL: rclone not installed"; exit 1; }
 
-T="$(mktemp -d)"; trap 'rm -rf "$T"' EXIT
+source .claude/cfn-scripts/lib/safe-rm.sh || exit 1  # cfn_safe_rm_tmp
+T="$(mktemp -d)" || exit 1; trap 'cfn_safe_rm_tmp "$T"' EXIT
 git init -q --bare "$T/origin.git"
 git clone -q "$T/origin.git" "$T/work" 2>/dev/null
 ( cd "$T/work" && git -c user.email=t@t -c user.name=t commit -q --allow-empty -m one \

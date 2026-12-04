@@ -15,6 +15,8 @@
 #   BACKUP_LOG      ~/.local/state/gg-repo-backup/backup.log
 # Exit: 0 ok, 1 a step failed (named in the log), 2 bundle empty or unreadable.
 set -uo pipefail
+# shellcheck source=../lib/safe-rm.sh
+. "$(dirname "$(readlink -f "${BASH_SOURCE[0]}")")/../lib/safe-rm.sh" || exit 1  # cfn_safe_rm_tmp
 
 REPO_URL="${REPO_URL:-git@github-work:gg-michael/gg-all-projects.git}"
 REPO_NAME="${REPO_NAME:-gg-all-projects}"
@@ -36,7 +38,7 @@ else
 fi
 
 # 2. bundle every ref into one file, and check it before upload
-tmp="$(mktemp -d)"; trap 'rm -rf "$tmp"' EXIT
+tmp="$(mktemp -d)" || exit 1; trap 'cfn_safe_rm_tmp "$tmp"' EXIT
 bundle="$tmp/$REPO_NAME-$DAY.bundle"
 git -C "$MIRROR_DIR" bundle create "$bundle" --all >/dev/null 2>&1 || fail bundle
 refs="$(git bundle list-heads "$bundle" 2>/dev/null | wc -l)"
