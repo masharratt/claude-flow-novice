@@ -12,7 +12,7 @@ Loaded by every session: main chat, subagents, and worker lanes (claude, glm). M
 Hooks back up every edited file and check it afterwards (secrets, shellcheck, validators). Act on what the check reports. Run the project typecheck yourself. Roll back with `cfn-restore-from-backup.sh` or the backup path, never `git checkout`.
 
 ## Test Database Safety (CRITICAL)
-- Never write unscoped DELETE/TRUNCATE in test code. Every `DELETE FROM` has a WHERE targeting test-created rows; any DELETE/TRUNCATE needs explicit user approval.
+- Never write unscoped DELETE/TRUNCATE in test code. Every `DELETE FROM` has a WHERE targeting test-created rows; any DELETE/TRUNCATE needs explicit user approval. `cfn-unscoped-delete-guard.sh` blocks new unscoped wipes in test code and DB-client commands.
 - Never name a real entity in a fixture: fixture ids are synthetic.
 - Assume `.env` `DATABASE_URL` is production. Load `~/.claude/references/test-db-safety.md` when writing test setup, teardown or fixtures.
 
