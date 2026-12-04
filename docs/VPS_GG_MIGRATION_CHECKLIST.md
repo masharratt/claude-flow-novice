@@ -67,6 +67,17 @@ on the dev box and stops there, never reaching Michael's computers, live service
 - [ ] Also: the mailbox login on the dev box is its own host login (already the pattern), and the
       Claude/Codex logins there are treated as exposed if the box is ever compromised.
 
+## Off-site backups in place (2026-12-03)
+
+- Disk copy of the old box: `~/backups/vps-gg-2026-12-04/` on the desktop (settings, keys, env files,
+  n8n pg_dumpall + volumes, openwa data, compose dirs, chat logs, local-only branches bundle,
+  uncommitted lane files, unpushed-work list). Holds every secret the box had; desktop only.
+- Nightly repo backup: `.claude/cfn-scripts/repo-backup/gg-repo-backup.sh`, desktop cron 02:17,
+  gg-all-projects (all branches) as one bundle to Google Drive through rclone crypt
+  (`gg-backup-crypt:gg-repo-backups`, Drive login scope drive.file), 30 days kept. Unlock phrase
+  must live in 1Password. Restore: `rclone copy gg-backup-crypt:gg-repo-backups/<file> .` then
+  `git clone <file>`. If the desktop stops being on overnight, move the job to the gg box.
+
 ## 0. Get at the old disk (blocks sections 3-5)
 
 - [ ] Contabo panel: open the VNC console, note what the screen shows (OOM, kernel panic, login).
