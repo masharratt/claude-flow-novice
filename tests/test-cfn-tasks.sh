@@ -572,6 +572,25 @@ test_ledger_resolver() {
     has "$(grep '^BREACH ZZ-WT1' <<<"$OUT")" "waiting_on=landing" "QUIET unblocked line names the waiting-on party"
 }
 
+# ---------------------------------------------------------------- MDTWII bug: non-utf-8 diffs
+test_non_utf8_diff() {
+    log_step "UTF8 GIVEN a two-commit branch adding latin-1 bytes (0xea), landed by squash"
+    fresh_env utf8
+    git -C "$T/work" checkout -q -b fleet/zz-u1 main
+    printf 'caf\xea au lait\n' > "$T/work/latin1.txt"; git -C "$T/work" add latin1.txt; git -C "$T/work" commit -qm u-a
+    printf 'cr\xeape\n' >> "$T/work/latin1.txt"; git -C "$T/work" add latin1.txt; git -C "$T/work" commit -qm u-b
+    local sha; sha=$(git -C "$T/work" rev-parse HEAD)
+    git -C "$T/work" checkout -q main
+    echo other > "$T/work/other.txt"; git -C "$T/work" add other.txt; git -C "$T/work" commit -qm other
+    git -C "$T/work" merge -q --squash fleet/zz-u1 >/dev/null && git -C "$T/work" commit -qm "squash zz-u1"
+    git -C "$T/work" push -q origin main
+    at 0; ct add ZZ-U1 --title latin1 --stage landing --sha "$sha"
+    at $((2 * DAY)); ct reconcile --act
+    hasnt "$OUT" "codec can't decode" "UTF8 reconcile does not crash on non-utf-8 diff bytes"
+    eq landed "$(stage_of ZZ-U1)" "UTF8 squashed latin-1 change still matched patch-equivalent"
+    has "$(sql "SELECT evidence FROM events WHERE task_id='ZZ-U1' AND to_stage='landed'")" '"method": "patch-id"' "UTF8 matched by patch-id"
+}
+
 # ---------------------------------------------------------------- AC10
 writer() {
     local p=$1 i
@@ -605,6 +624,7 @@ test_ac10_concurrent_writers() {
 test_review_fixes
 test_trial_feedback
 test_ledger_resolver
+test_non_utf8_diff
 test_ac1_replay_audit_items
 test_ac2_reply_never_moves
 test_ac3_landed_requires_probe

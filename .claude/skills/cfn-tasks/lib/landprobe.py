@@ -19,14 +19,27 @@ class ProbeFailure(Exception):
 
 
 def _patch_ids(repo, args):
-    log = subprocess.run(["git", "-C", repo, *args], capture_output=True, text=True)
-    if log.returncode != 0:
-        raise ProbeFailure(f"git {' '.join(args)}: {log.stderr.strip()}")
-    pid = subprocess.run(["git", "-C", repo, "patch-id", "--stable"], input=log.stdout,
-                         capture_output=True, text=True)
-    if pid.returncode != 0:
-        raise ProbeFailure(f"git patch-id failed (exit {pid.returncode}): {pid.stderr.strip()[:200]}")
-    return [line.split()[0] for line in pid.stdout.splitlines() if line.strip()]
+    """Patch ids of `git <args>` output, streamed straight into `git patch-id`.
+
+    Diff bodies are bytes, not text: a binary-ish or latin-1 file (MDTWII: 0xea at byte
+    14 045 836) must never be decoded, and a 14 MB diff is piped, never held in memory.
+    """
+    producer = subprocess.Popen(["git", "-C", repo, *args], stdout=subprocess.PIPE, stderr=subprocess.PIPE)
+    consumer = subprocess.Popen(["git", "-C", repo, "patch-id", "--stable"], stdin=producer.stdout,
+                                stdout=subprocess.PIPE, stderr=subprocess.PIPE)
+    producer.stdout.close()  # patch-id owns the pipe now; producer gets SIGPIPE if it exits early
+    out, pid_err = consumer.communicate()
+    prod_err = producer.stderr.read()
+    producer.stderr.close()
+    producer_rc = producer.wait()
+    # Consumer first: when patch-id dies early the producer only sees SIGPIPE, which is not the cause.
+    if consumer.returncode != 0:
+        raise ProbeFailure(f"git patch-id failed (exit {consumer.returncode}): "
+                           f"{pid_err.decode('utf-8', 'replace').strip()[:200]}")
+    if producer_rc != 0:
+        raise ProbeFailure(f"git {' '.join(args)} failed: {prod_err.decode('utf-8', 'replace').strip()[:200]}")
+    # patch-id output is "<patch-id> <commit-id>" hex pairs: ASCII by construction.
+    return [line.split()[0] for line in out.decode("ascii", "replace").splitlines() if line.strip()]
 
 
 def reflog_age(repo, ref):

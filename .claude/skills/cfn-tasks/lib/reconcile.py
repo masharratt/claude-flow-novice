@@ -184,7 +184,8 @@ class Tick:
             # "--" ends mailbox.sh send's flag parsing, so an address can never act as a flag.
             argv = shlex.split(cmd) + ["--kind", mail.get("kind") or "ask", "--", addr, text]
             try:
-                proc = subprocess.run(argv, capture_output=True, text=True, timeout=MAIL_TIMEOUT_S)
+                proc = subprocess.run(argv, capture_output=True, text=True, encoding="utf-8",
+                                      errors="replace", timeout=MAIL_TIMEOUT_S)
                 ok, why = proc.returncode == 0, proc.stderr.strip()[:200]
             except (OSError, subprocess.TimeoutExpired) as exc:
                 ok, why = False, str(exc)

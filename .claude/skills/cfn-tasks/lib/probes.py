@@ -19,7 +19,8 @@ def run(name, repo, policy, tasks):
     if command:
         try:
             proc = subprocess.run(shlex.split(command), input=json.dumps(tasks), capture_output=True,
-                                  text=True, cwd=repo, timeout=PROBE_TIMEOUT_S)
+                                  text=True, encoding="utf-8", errors="replace", cwd=repo,
+                                  timeout=PROBE_TIMEOUT_S)
         except (OSError, subprocess.TimeoutExpired) as exc:
             raise ProbeFailure(f"could not run {command}: {exc}") from exc
         if proc.returncode != 0:

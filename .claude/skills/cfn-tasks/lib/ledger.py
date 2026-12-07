@@ -79,7 +79,9 @@ def parse_time(value):
 
 # ------------------------------------------------------------------ paths
 def git(repo, *args, check=True):
-    proc = subprocess.run(["git", "-C", repo, *args], capture_output=True, text=True)
+    # errors="replace": git output (paths, messages, stderr) is not guaranteed utf-8.
+    proc = subprocess.run(["git", "-C", repo, *args], capture_output=True, text=True, encoding="utf-8",
+                          errors="replace")
     if check and proc.returncode != 0:
         raise RuntimeError(f"git {' '.join(args)}: {proc.stderr.strip()}")
     return proc
