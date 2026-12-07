@@ -1,0 +1,8 @@
+[Unit]
+Description=Weekly trim of WSL root and build disks
+
+[Service]
+Type=oneshot
+ExecStart=/mnt/c/Windows/System32/wsl.exe -u root -e /usr/sbin/fstrim -v /
+ExecStart=/mnt/c/Windows/System32/wsl.exe -u root -e /usr/sbin/fstrim -v /mnt/wsl/build
+TimeoutStartSec=10min

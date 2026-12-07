@@ -1,0 +1,10 @@
+[Unit]
+Description=Run the desktop health check every 5 minutes
+
+[Timer]
+OnBootSec=2min
+OnUnitActiveSec=1min
+Persistent=true
+
+[Install]
+WantedBy=timers.target

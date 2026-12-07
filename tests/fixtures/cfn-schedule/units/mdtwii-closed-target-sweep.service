@@ -1,0 +1,8 @@
+[Unit]
+Description=MDTWII registered closed-lane Cargo targets (dry-run until desk enables live mode)
+
+[Service]
+Type=oneshot
+ExecStart=/bin/bash %h/mdtwii-desk-wt/flow-live/tools/dev/lane-build-sweep.sh --closed-targets
+TimeoutStartSec=120
+Nice=10

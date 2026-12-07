@@ -1,0 +1,27 @@
+# PLAN slack_claude_dispatch Phase 2, step 2.16. systemd user unit for the
+# desktop dispatch runner. Install with:
+#   cp scripts/dispatch-runner/systemd/gg-dispatch-runner.service ~/.config/systemd/user/
+#   systemctl --user daemon-reload
+#   systemctl --user enable --now gg-dispatch-runner
+# The environment file (step 5.3) holds the secrets; the unit never reads
+# the repository .env.
+
+[Unit]
+Description=GG dispatch runner (Slack requests to Claude Code)
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+ExecStart=%h/projects-gg/gg-all-projects/node_modules/.bin/tsx scripts/dispatch-runner/main.ts
+WorkingDirectory=%h/projects-gg/gg-all-projects
+EnvironmentFile=%h/.config/gg-dispatch-runner/env
+# Optional second file for the investigate kind credentials. The leading dash
+# makes a missing file fine.
+EnvironmentFile=-%h/.config/gg-dispatch-runner/investigate.env
+Restart=always
+RestartSec=5
+StandardOutput=journal
+StandardError=journal
+
+[Install]
+WantedBy=default.target

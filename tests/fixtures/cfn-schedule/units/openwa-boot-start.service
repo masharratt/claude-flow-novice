@@ -1,0 +1,19 @@
+# Starts the OpenWA WhatsApp bridge after every WSL boot.
+# Needs `loginctl enable-linger masha` (set 2026-09-27) so it runs without a login.
+[Unit]
+StartLimitIntervalSec=0
+Description=Start OpenWA WhatsApp bridge containers after WSL boot
+After=default.target
+
+[Service]
+Type=oneshot
+ExecStart=%h/.local/bin/openwa-boot-start.sh
+TimeoutStartSec=1200
+# Docker Desktop can take longer than the script's 15 min wait; keep trying.
+Restart=on-failure
+RestartSec=120
+StandardOutput=journal
+StandardError=journal
+
+[Install]
+WantedBy=default.target

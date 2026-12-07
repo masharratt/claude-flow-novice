@@ -1,0 +1,8 @@
+[Unit]
+Description=MDTWII VPS flow snapshot (pull)
+
+[Service]
+Type=oneshot
+UMask=0077
+TimeoutStartSec=20s
+ExecStart=/usr/bin/env bash "/home/masha/mdtwii-desk-wt/flow-live/tools/fleet/run-registered.sh" flow-vps-pull -- python3 -B "/home/masha/mdtwii-desk-wt/flow-live/tools/fleet/flow_vps_snapshot.py" pull

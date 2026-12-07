@@ -1,0 +1,8 @@
+[Unit]
+Description=MDTWII pull server job ledgers
+
+[Service]
+Type=oneshot
+UMask=0077
+TimeoutStartSec=30s
+ExecStart=/usr/bin/env bash "/home/masha/projects/MDTWII/tools/fleet/run-registered.sh" job-ledger-pull -- python3 -B "/home/masha/projects/MDTWII/tools/fleet/job_ledger_pull.py"

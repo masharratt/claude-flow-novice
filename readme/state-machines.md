@@ -12,6 +12,7 @@
 - [3. Bounced message](#3-bounced-message)
 - [4. Mailbox role name](#4-mailbox-role-name)
 - [5. Task stage](#5-task-stage)
+- [6. Scheduled job dead-man status](#6-scheduled-job-dead-man-status)
 
 ## 1. Acceptance-check result
 
@@ -273,6 +274,59 @@ stateDiagram-v2
   s3 --> s11
   s7 --> [*]
   s11 --> [*]
+```
+
+## 6. Scheduled job dead-man status
+
+**Source:** .claude/skills/cfn-schedule/lib/deadman.py:165
+
+Derived per row on `status` and `deadman` runs from stamp files (`$STATE/stamps/<name>.json` + `.ok`), `stamp:<path>`, `file:<path>` mtime, `systemctl --user is-active`, `first_seen.json`, and `deadman.json`.
+
+### States
+
+| State | Meaning |
+|---|---|
+| OK | Last success within window, or within initial grace period since first_seen. |
+| LATE | Last success older than allowed window. |
+| FAILING | Latest stamp exited non-zero, or active service reported inactive/failed. |
+| STUCK | Latest stamp has end=null and start older than window. |
+| NEVER | No success evidence recorded and more than one window elapsed since first_seen. |
+| PAUSED | Row carries `state=paused:<reason>`; never alarmed. |
+| EXEMPT | Row carries `report=exempt:<why>`; never alarmed. |
+| UNWATCHED | Row carries `report=none:<why>` or belongs to another host; never alarmed. |
+
+### Transitions
+
+| From | To | Trigger | Guard |
+|---|---|---|---|
+| [*] | OK | first install or fresh evidence | within window or initial grace |
+| OK | LATE | time advances without fresh ok | `now - effective_last_ok > window` |
+| OK | FAILING | non-zero exit stamp or inactive service | `exit != 0` or `is-active` not active/activating |
+| OK | STUCK | in-progress stamp exceeds window | `end is null` and `now - start > window` |
+| OK | NEVER | initial grace expires with no evidence | no stamp/file and `now - first_seen > window` |
+| LATE | OK | fresh exit-0 run, updated file, or machine-down clock shift | recovery fyi sent once if previously alarmed |
+| FAILING | OK | subsequent exit-0 run or service active again | recovery fyi sent once if previously alarmed |
+| STUCK | OK | run finishes with exit 0 | recovery fyi sent once if previously alarmed |
+| NEVER | OK | first successful evidence recorded | recovery fyi sent once if previously alarmed |
+
+### Diagram
+
+```mermaid
+stateDiagram-v2
+  state "OK" as s0
+  state "LATE" as s1
+  state "FAILING" as s2
+  state "STUCK" as s3
+  state "NEVER" as s4
+  [*] --> s0
+  s0 --> s1
+  s0 --> s2
+  s0 --> s3
+  s0 --> s4
+  s1 --> s0
+  s2 --> s0
+  s3 --> s0
+  s4 --> s0
 ```
 
 

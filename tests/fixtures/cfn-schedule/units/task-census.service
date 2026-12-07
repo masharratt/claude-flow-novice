@@ -1,0 +1,11 @@
+[Unit]
+Description=Task census (snapshot what fills the process table before forks fail)
+
+[Service]
+ExecStart=%h/.claude/cfn-scripts/desktop-procs/task-census.sh --loop
+Restart=always
+RestartSec=10
+Nice=5
+
+[Install]
+WantedBy=default.target

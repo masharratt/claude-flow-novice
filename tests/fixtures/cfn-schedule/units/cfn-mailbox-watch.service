@@ -1,0 +1,12 @@
+[Unit]
+Description=CFN agent mailbox watcher
+After=network-online.target
+
+[Service]
+Type=simple
+ExecStart=/bin/bash "/home/masha/projects/claude-flow-novice/.claude/skills/cfn-mailbox/mailbox-watch.sh" run
+Restart=always
+RestartSec=10
+
+[Install]
+WantedBy=default.target

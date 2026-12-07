@@ -1,0 +1,14 @@
+[Unit]
+Description=GG signed-in Chrome with remote debugging on 127.0.0.1:9223 (for Claude sessions)
+
+[Service]
+Environment=DISPLAY=:0
+Environment=WAYLAND_DISPLAY=wayland-0
+Environment=XDG_RUNTIME_DIR=/run/user/1000
+ExecStartPre=/bin/sh -c 'rm -f /home/masha/.cache/ms-playwright-mcp/goldengate/Singleton*'
+ExecStart=/opt/google/chrome/chrome --user-data-dir=/home/masha/.cache/ms-playwright-mcp/goldengate --remote-debugging-port=9223 --remote-debugging-address=127.0.0.1 --no-first-run --no-default-browser-check --restore-last-session
+Restart=on-failure
+RestartSec=10
+
+[Install]
+WantedBy=default.target

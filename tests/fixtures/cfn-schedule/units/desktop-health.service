@@ -1,0 +1,7 @@
+[Unit]
+Description=Desktop health check (Windows TCP/memory, build disk, Linux cache)
+
+[Service]
+Type=oneshot
+ExecStart=%h/.local/bin/desktop-health.sh
+TimeoutStartSec=240

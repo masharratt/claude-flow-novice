@@ -1,0 +1,9 @@
+[Unit]
+Description=Run MDTWII desktop storage expiry nightly
+
+[Timer]
+OnCalendar=*-*-* 03:10:00
+Persistent=true
+
+[Install]
+WantedBy=timers.target

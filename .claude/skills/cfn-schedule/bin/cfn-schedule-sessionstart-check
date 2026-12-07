@@ -1,0 +1,21 @@
+#!/usr/bin/env bash
+# cfn-schedule-sessionstart-check: SessionStart hook check for cfn-schedule-deadman.
+# Warns on stdout when the dead-man stamp exists and is older than 15 minutes (900s).
+# Silent when the stamp is absent (not yet rolled out) or fresh. Never blocks or writes stderr.
+set -uo pipefail
+
+STATE="${CFN_SCHEDULE_STATE:-${XDG_STATE_HOME:-$HOME/.local/state}/cfn-schedule}"
+STAMP="$STATE/stamps/cfn-schedule-deadman.ok"
+
+if [ -f "$STAMP" ]; then
+    MTIME=$(stat -c %Y "$STAMP" 2>/dev/null || stat -f %m "$STAMP" 2>/dev/null || echo 0)
+    NOW="${CFN_SCHEDULE_NOW:-$(date -u +%s)}"
+    if [[ "$MTIME" =~ ^[0-9]+$ ]] && [[ "$NOW" =~ ^[0-9]+$ ]]; then
+        AGE=$((NOW - MTIME))
+        if [ "$AGE" -gt 900 ]; then
+            printf 'CFN-SCHEDULE WARNING: cfn-schedule-deadman stamp is %ds old (>900s); check cron and run cfn-schedule status.\n' "$AGE"
+        fi
+    fi
+fi
+
+exit 0

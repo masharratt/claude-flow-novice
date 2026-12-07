@@ -1,0 +1,6 @@
+[Unit]
+Description=Delete build folders of finished or idle fleet lanes (desktop build disk)
+
+[Service]
+Type=oneshot
+ExecStart=%h/projects/MDTWII/tools/dev/lane-build-sweep.sh

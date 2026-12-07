@@ -1,0 +1,10 @@
+[Unit]
+Description=Weekly WSL trim (does not compact VHDX files)
+
+[Timer]
+OnCalendar=weekly
+Persistent=true
+RandomizedDelaySec=30min
+
+[Install]
+WantedBy=timers.target

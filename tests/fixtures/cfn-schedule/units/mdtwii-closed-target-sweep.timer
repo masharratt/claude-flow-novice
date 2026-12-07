@@ -1,0 +1,10 @@
+[Unit]
+Description=Observe orphaned desktop lane targets every 15 minutes
+
+[Timer]
+OnBootSec=15min
+OnUnitActiveSec=15min
+Persistent=true
+
+[Install]
+WantedBy=timers.target

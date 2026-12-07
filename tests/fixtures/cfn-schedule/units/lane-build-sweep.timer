@@ -1,0 +1,9 @@
+[Unit]
+Description=Daily lane build sweep at 05:45
+
+[Timer]
+OnCalendar=*-*-* 05:45:00
+Persistent=true
+
+[Install]
+WantedBy=timers.target
