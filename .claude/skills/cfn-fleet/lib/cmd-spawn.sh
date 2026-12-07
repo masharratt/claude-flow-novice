@@ -533,8 +533,10 @@ _spawn_mailbox_prepare(){
 # shell segment ("export ...; "), %q-quoted. Empty when the mailbox is off.
 _spawn_mb_exports(){
   [ -n "$_SPAWN_MB_NAME" ] || return 0
-  printf 'export MAILBOX_SESSION=%q MAILBOX_COORD_FILE=%q MAILBOX_COORD_FROM=%q MAILBOX_OUTQ=%q FLEET_MASTER_MAIL=%q FLEET_WS=%q; ' \
-    "$1" "$2" "$_SPAWN_MB_MASTER" "$3" "$_SPAWN_MB_MASTER" "$_SPAWN_MB_WS"
+  # CFN_LANE_OWNER: cfn-agent-status mails the lane's state to the master.
+  printf 'export MAILBOX_SESSION=%q MAILBOX_COORD_FILE=%q MAILBOX_COORD_FROM=%q MAILBOX_OUTQ=%q FLEET_MASTER_MAIL=%q FLEET_WS=%q CFN_LANE_OWNER=%q%s; ' \
+    "$1" "$2" "$_SPAWN_MB_MASTER" "$3" "$_SPAWN_MB_MASTER" "$_SPAWN_MB_WS" "$_SPAWN_MB_MASTER" \
+    "${CFN_TASK_ID:+ CFN_TASK_ID=$(printf '%q' "$CFN_TASK_ID")}"
 }
 
 # _fleet_spawn_relay: copy stdin to stdout; once stdout is gone, keep

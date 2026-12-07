@@ -115,7 +115,7 @@ Subcommands and flags:
 
 | Command | Args | Notes |
 |---|---|---|
-| `spawn` | `NAME` | `--engine claude-sub\|glm\|glm-open\|glm-full\|codex\|codex-render`, `--model M`, `--cwd DIR` (default git toplevel), `--prompt TEXT` or `--prompt-file F`, `--socket S`, `--trust-timeout S`, `--banner-timeout S`, `--dry-run`, `--bin`/`--args`/`--banner-regex` (custom engine; for `glm`/`glm-open` a `--bin` other than `zai-fence.sh` replaces only the program inside the fence, so `--engine glm --bin claude` runs `zai-fence.sh claude --model ...`; glm never runs unfenced; a `--bin` named `zai-fence.sh` must be the installed wrapper (realpath match) or spawn refuses with 66) |
+| `spawn` | `NAME` | `--engine claude-sub\|glm\|glm-open\|glm-full\|codex\|codex-render`, `--model M`, `--cwd DIR` (default git toplevel), `--prompt TEXT` or `--prompt-file F`, `--socket S`, `--owner ADDR` (pane gets `CFN_LANE_OWNER`, default this session's `MAILBOX_SESSION`, plus `CFN_TASK_ID` when set; read by cfn-agent-status; codex lanes also get its notify hook chained to codex-mail.sh), `--trust-timeout S`, `--banner-timeout S`, `--dry-run`, `--bin`/`--args`/`--banner-regex` (custom engine; for `glm`/`glm-open` a `--bin` other than `zai-fence.sh` replaces only the program inside the fence, so `--engine glm --bin claude` runs `zai-fence.sh claude --model ...`; glm never runs unfenced; a `--bin` named `zai-fence.sh` must be the installed wrapper (realpath match) or spawn refuses with 66) |
 | `send` | `NAME TEXT...` | follow-up: literal text, 1s, separate Enter |
 | `status` | `[NAME]` | alive/DEAD + last lines; all sessions when NAME omitted |
 | `capture` | `NAME` | `--lines N` (default 40) |

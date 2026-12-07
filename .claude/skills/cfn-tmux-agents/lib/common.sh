@@ -369,3 +369,21 @@ _ta_mailbox_session_line() {
   echo "WARN spawn: lane name '$lane' is not a valid mailbox name ([a-z0-9-]); MAILBOX_SESSION left unset (set TMUX_AGENTS_MAILBOX_SESSION)" >&2
   return 0
 }
+
+# _ta_owner_lines OWNER: CFN_LANE_OWNER=<owner> (and CFN_TASK_ID=<id> when the
+# master env has one) for the pane env, one per line. OWNER defaults to this
+# session's MAILBOX_SESSION; neither -> nothing (cfn-agent-status falls back to
+# <project>-master). Owner is a mailbox address or name ([a-z0-9-/]); a bad
+# value returns 1 so spawn refuses.
+_ta_owner_lines() {
+  local owner="${1:-${MAILBOX_SESSION:-}}" task="${CFN_TASK_ID:-}" lines=""
+  if [ -n "$owner" ]; then
+    [[ "$owner" =~ ^[a-z0-9-]+(/[a-z0-9-]+){0,2}$ ]] || { echo "ERROR spawn: owner '$owner' must be a mailbox address or name ([a-z0-9-/])" >&2; return 1; }
+    lines="CFN_LANE_OWNER=$owner"
+  fi
+  if [ -n "$task" ]; then
+    [[ "$task" =~ ^[A-Za-z0-9._:-]{1,64}$ ]] || { echo "ERROR spawn: CFN_TASK_ID='$task' must be [A-Za-z0-9._:-]" >&2; return 1; }
+    lines="${lines:+$lines$'\n'}CFN_TASK_ID=$task"
+  fi
+  printf '%s' "$lines"
+}

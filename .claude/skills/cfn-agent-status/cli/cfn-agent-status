@@ -1,0 +1,134 @@
+#!/usr/bin/env bash
+# cfn-agent-status: read what agent lanes report about themselves.
+#
+#   cfn-agent-status list [--owner X] [--state S[,S]] [--json]
+#   cfn-agent-status show SESSION
+#   cfn-agent-status wait SESSION --until S[,S] [--timeout SECS]   (default 600)
+#   cfn-agent-status check [--stuck-after MIN]     stuck-by-silence + dead-pane sweep (cron)
+#
+# States: working | waiting | done | stuck | ended.
+# Files: ~/.cache/cfn-agent-status/<session>.json, events.jsonl (CFN_AGENT_STATUS_DIR overrides).
+#
+# Exit codes:
+#   0  ok (list printed rows; show printed; wait reached a wanted state; check ran)
+#   2  usage error
+#   3  list: no session matched
+#   4  show: unknown session
+#   5  wait: timed out (the last record is printed)
+#   6  jq missing or the status dir is not writable
+set -uo pipefail
+SELF_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd -P)"
+# shellcheck source=../lib/status.sh
+. "$SELF_DIR/../lib/status.sh"
+
+usage() { sed -n '2,8p' "${BASH_SOURCE[0]}" | sed 's/^# \{0,1\}//' >&2; exit 2; }
+die() { echo "cfn-agent-status: $2" >&2; exit "$1"; }
+as_init || die 6 "needs jq and a writable $AS_DIR"
+
+all_records() {
+  local f
+  for f in "$AS_DIR"/*.json; do [ -f "$f" ] && cat "$f"; done | jq -s 'sort_by(.session)'
+}
+
+cmd_list() {
+  local owner="" states="" json=0 rows n
+  while [ $# -gt 0 ]; do
+    case "$1" in
+      --owner) [ $# -ge 2 ] || usage; owner="$2"; shift 2 ;;
+      --state) [ $# -ge 2 ] || usage; states="$2"; shift 2 ;;
+      --json) json=1; shift ;;
+      *) usage ;;
+    esac
+  done
+  rows=$(all_records | jq -c --arg o "$owner" --arg s "$states" '
+    map(select(($o == "" or .owner == $o) and ($s == "" or ((.state) as $st | ($s | split(",") | index($st)) != null))))')
+  n=$(jq length <<<"$rows")
+  if [ "$json" = 1 ]; then jq . <<<"$rows"
+  elif [ "$n" -gt 0 ]; then
+    { printf 'SESSION\tENGINE\tSTATE\tSINCE\tOWNER\tDETAIL\n'
+      jq -r '.[] | [.session, .engine, .state, .since, .owner, ((.detail // "") | .[0:60])] | @tsv' <<<"$rows"
+    } | column -t -s $'\t' 2>/dev/null || jq -r '.[] | [.session, .engine, .state, .since, .owner, .detail] | @tsv' <<<"$rows"
+  fi
+  [ "$n" -gt 0 ] || exit 3
+}
+
+cmd_show() {
+  [ $# -eq 1 ] || usage
+  as_valid_name "$1" || die 2 "bad session name '$1'"
+  local f; f=$(as_file "$1")
+  [ -f "$f" ] || die 4 "no status for session '$1'"
+  jq . "$f"
+}
+
+cmd_wait() {
+  local s="${1:-}" until="" timeout=600 poll="${CFN_AGENT_STATUS_POLL:-2}" f st start
+  [ -n "$s" ] || usage; shift
+  as_valid_name "$s" || die 2 "bad session name '$s'"
+  while [ $# -gt 0 ]; do
+    case "$1" in
+      --until) [ $# -ge 2 ] || usage; until="$2"; shift 2 ;;
+      --timeout) [ $# -ge 2 ] && [[ "$2" =~ ^[0-9]+$ ]] || usage; timeout="$2"; shift 2 ;;
+      *) usage ;;
+    esac
+  done
+  [ -n "$until" ] || usage
+  f=$(as_file "$s"); start=$(date +%s)
+  while :; do
+    st=$(jq -r '.state // ""' "$f" 2>/dev/null)
+    case ",$until," in *",$st,"*) [ -n "$st" ] && { jq . "$f"; return 0; } ;; esac
+    if [ $(( $(date +%s) - start )) -ge "$timeout" ]; then
+      [ -f "$f" ] && jq . "$f"
+      echo "cfn-agent-status: $s not in [$until] after $timeout s (state: ${st:-none})" >&2
+      exit 5
+    fi
+    sleep "$poll"
+  done
+}
+
+# pane_alive SOCKET PANE: tmux answers for the pane and it is not dead.
+pane_alive() {
+  local d
+  d=$(tmux -S "$1" display-message -p -t "$2" '#{pane_dead}' 2>/dev/null) || return 1
+  [ "$d" != 1 ]
+}
+
+cmd_check() {
+  local limit="$AS_STUCK_AFTER_MIN" f now st upd pane sock eng sess cwd
+  while [ $# -gt 0 ]; do
+    case "$1" in
+      --stuck-after) [ $# -ge 2 ] && [[ "$2" =~ ^[0-9]+$ ]] || usage; limit="$2"; shift 2 ;;
+      *) usage ;;
+    esac
+  done
+  now=$(as_now)
+  # shellcheck disable=SC2154,SC2034  # fields come from the eval below; AS_FALLBACK_OWNER is read by as_owner
+  for f in "$AS_DIR"/*.json; do
+    [ -f "$f" ] || continue
+    eval "$(jq -r '@sh "sess=\(.session) eng=\(.engine) st=\(.state) upd=\(.updated_epoch // 0) cwd=\(.cwd // "")
+      sock=\(.tmux.socket // "") pane=\(.tmux.pane // "") owner=\(.owner // "") osrc=\(.owner_source // "")
+      task=\(.task_id // "")"' "$f" 2>/dev/null)" || continue
+    [ "$st" != ended ] || continue
+    # Owner and task come from the record: check runs outside the lane's env.
+    if [ "$osrc" = env ]; then export CFN_LANE_OWNER="$owner"; else unset CFN_LANE_OWNER; AS_FALLBACK_OWNER="$owner"; fi
+    if [ -n "$task" ]; then export CFN_TASK_ID="$task"; else unset CFN_TASK_ID; fi
+    unset TMUX TMUX_PANE
+    if [ -n "$pane" ] && ! pane_alive "$sock" "$pane"; then
+      as_transition "$eng" "$sess" ended "pane $pane gone" "$cwd"; echo "$sess: ended (pane gone)"; continue
+    fi
+    if [ "$st" = working ] && [ $((now - upd)) -ge $((limit * 60)) ]; then
+      as_transition "$eng" "$sess" stuck "no hook event for $(( (now - upd) / 60 )) min" "$cwd"
+      echo "$sess: stuck (quiet $(( (now - upd) / 60 )) min)"
+    fi
+  done
+  return 0
+}
+
+cmd="${1:-}"; [ $# -gt 0 ] && shift
+case "$cmd" in
+  list) cmd_list "$@" ;;
+  show) cmd_show "$@" ;;
+  wait) cmd_wait "$@" ;;
+  check) cmd_check "$@" ;;
+  -h|--help|help) usage ;;
+  *) usage ;;
+esac
