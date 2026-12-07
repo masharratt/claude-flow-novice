@@ -375,8 +375,13 @@ PUSH_SB=$(mktemp -d "${TMPDIR:-/tmp}/nm-push-XXXXXX") || exit 1
 PUSH_SB=$(cd -P "$PUSH_SB" && pwd -P) || exit 1
 trap 'cleanup; cfn_safe_rm_tmp "$PUSH_SB"' EXIT
 PROJ="$PUSH_SB/proj"; NOALLOW="$PUSH_SB/noallow"
-mkdir -p "$PROJ/.claude" "$PROJ/sub" "$NOALLOW" || exit 1
+GLOBP="$PUSH_SB/globproj"
+mkdir -p "$PROJ/.claude" "$PROJ/sub" "$NOALLOW" "$GLOBP/.claude" || exit 1
 git -C "$PROJ" init -q || exit 1
+git -C "$GLOBP" init -q || exit 1
+# glob project: worker branches only, main NOT listed (user ruling 2026-12-02)
+printf 'vps_personal fleet/*
+' > "$GLOBP/.claude/night-mode-push-allow"
 git -C "$NOALLOW" init -q || exit 1
 printf '# night pushes allowed for this sandbox\nvps_personal main   # trailing comment\n# origin main\n\n' \
     > "$PROJ/.claude/night-mode-push-allow"
@@ -434,6 +439,43 @@ push_case deny "wrapper around force push" "$PROJ" 'tools/dev/with-main-lock.sh 
 push_case deny "second push in chain unlisted" "$PROJ" 'git push vps_personal main && git push origin main'
 grep -q "night-mode-push-allow" "$TMP/push.err" \
   && ok "push deny text names the allowlist file" || no "push deny text ($(cat "$TMP/push.err"))"
+
+# branch-column glob ("vps_personal fleet/*"): worker branches pass, nothing else widens
+push_case allow "glob fleet/* allows fleet/foo" "$GLOBP" 'git push vps_personal fleet/foo'
+push_case allow "glob fleet/* allows fleet/foo:fleet/foo" "$GLOBP" 'git push -u vps_personal fleet/foo:fleet/foo'
+push_case allow "glob fleet/* allows nested fleet/a/b" "$GLOBP" 'git push vps_personal fleet/a/b'
+push_case deny "glob fleet/* does not match main" "$GLOBP" 'git push vps_personal main'
+push_case deny "glob fleet/* does not match bare fleet" "$GLOBP" 'git push vps_personal fleet'
+push_case deny "glob fleet/* refspec writing main" "$GLOBP" 'git push vps_personal fleet/foo:main'
+push_case deny "glob fleet/* refspec writing another fleet branch" "$GLOBP" 'git push vps_personal fleet/foo:fleet/bar'
+push_case deny "glob fleet/* force push" "$GLOBP" 'git push -f vps_personal fleet/foo'
+push_case deny "glob fleet/* --force" "$GLOBP" 'git push --force vps_personal fleet/foo'
+push_case deny "glob fleet/* --force-with-lease" "$GLOBP" 'git push --force-with-lease vps_personal fleet/foo'
+push_case deny "glob fleet/* +refspec" "$GLOBP" 'git push vps_personal +fleet/foo'
+push_case deny "glob fleet/* delete" "$GLOBP" 'git push vps_personal :fleet/foo'
+push_case deny "glob fleet/* --delete" "$GLOBP" 'git push --delete vps_personal fleet/foo'
+push_case deny "glob fleet/* other remote" "$GLOBP" 'git push origin fleet/foo'
+push_case deny "glob fleet/* bare push" "$GLOBP" 'git push'
+
+# catch-all and main-shaped globs never cover main or master; worker branches still pass
+printf 'vps_personal *\nvps_personal main*\nvps_personal ma?n\n' > "$GLOBP/.claude/night-mode-push-allow"
+push_case deny "catch-all glob * never covers main" "$GLOBP" 'git push vps_personal main'
+push_case deny "catch-all glob * never covers refs/heads/main" "$GLOBP" 'git push vps_personal refs/heads/main'
+push_case deny "catch-all glob * never covers master" "$GLOBP" 'git push vps_personal master'
+push_case allow "catch-all glob * covers a worker branch" "$GLOBP" 'git push vps_personal dev'
+push_case allow "main* glob covers main-worker" "$GLOBP" 'git push vps_personal main-worker'
+
+# literal main alongside a glob still allows main
+printf 'vps_personal fleet/*\nvps_personal main\n' > "$GLOBP/.claude/night-mode-push-allow"
+push_case allow "literal main alongside glob allows main" "$GLOBP" 'git push vps_personal main'
+push_case allow "literal main alongside glob allows fleet/bar" "$GLOBP" 'git push vps_personal fleet/bar'
+
+# glob that matches nothing (plus malformed single-column line) denies cleanly
+printf 'vps_personal\nvps_personal nonexistent/*\n' > "$GLOBP/.claude/night-mode-push-allow"
+push_case deny "glob matching nothing denies fleet/foo" "$GLOBP" 'git push vps_personal fleet/foo'
+push_case deny "glob matching nothing denies dev" "$GLOBP" 'git push vps_personal dev'
+push_case deny "glob matching nothing denies main" "$GLOBP" 'git push vps_personal main'
+printf 'vps_personal fleet/*\n' > "$GLOBP/.claude/night-mode-push-allow"
 
 # events log: one line per allowed push, in the shape the report reads
 reset_state
