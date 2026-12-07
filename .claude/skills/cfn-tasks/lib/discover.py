@@ -2,17 +2,23 @@
 
 Dry by default: the whole run happens inside one transaction that is rolled back, so the report
 is exactly what --apply would do. --apply writes each row in its own transaction.
-Stage rules: forward only, never to landed/dropped; a lower stage on the SAME sha the task holds
-is held ("stage conflict"); on a sha the task never had it moves back (rework); a row carrying a
-sha the task had before (not the current one) is stale and changes nothing.
+Stage rules: forward only, never to landed/dropped. A lower stage moves a task back (rework) only
+when the row's sha descends from (or is patch-equal to) the task's sha in the repo; the same sha is
+held ("stage conflict"), undecidable ancestry is held ("ancestry unknown"), anything else changes
+nothing. A row carrying a sha the task had before (not the current one) is stale. Branch rows
+(git-branches) never set a stage on an existing task: they only record refs.branch and refs.tip.
+PASS and FAIL for one id on one sha in one run are held ("verdict conflict").
 Every applied row also writes a "discover" event (actor discover:<source>) carrying the evidence.
 """
 import json
 import os
 
 import importer
-from discover_sources import RowError, SourceError, read, validate
-from ledger import TERMINAL, LedgerError, Refused, acting, add_event, get_task, iso, normalise, task_dict, write_tx
+from discover_sources import RowError, SourceError, fetch_remote, read, ref_age, validate
+from landprobe import ProbeFailure, _patch_ids
+from ledger import TERMINAL, LedgerError, Refused, acting, add_event, get_task, git, iso, normalise, task_dict, \
+    write_tx
+from planning import valid_sha
 
 RANK = {"planned": 0, "ready": 1, "assigned": 2, "building": 3, "rework": 3, "review": 4, "passed": 5, "landing": 6}
 COUNTS = ("sources", "rows", "add", "update", "held", "unchanged", "errors", "skipped", "dead")
@@ -61,24 +67,63 @@ def _save_state(ledger_path, state):
     os.replace(tmp, path)
 
 
+def _sha(row):
+    return (row["item"].get("refs") or {}).get("sha")
+
+
 def latest_per_id(rows):
-    """One row per normalised id: the newest by stage_since (later rows win ties)."""
-    keep = {}
+    """(kept, conflicts): the newest row per normalised id (later rows win ties); when rows on that
+    row's sha disagree on the stage, all of them are conflicts instead."""
+    groups = {}
     for row in rows:
-        key = normalise(row["id"])
-        if key not in keep or row["item"]["stage_since"] >= keep[key]["item"]["stage_since"]:
-            keep[key] = row
-    return list(keep.values())
+        groups.setdefault(normalise(row["id"]), []).append(row)
+    kept, conflicts = [], []
+    for group in groups.values():
+        newest = group[0]
+        for row in group[1:]:
+            if row["item"]["stage_since"] >= newest["item"]["stage_since"]:
+                newest = row
+        same = [r for r in group if _sha(r) == _sha(newest)]
+        if len({r["item"].get("stage") for r in same}) > 1:
+            conflicts += same
+        else:
+            kept.append(newest)
+    return kept, conflicts
 
 
 def _seen_shas(conn, task_id):
     return {r[0] for r in conn.execute("SELECT value FROM ref_history WHERE task_id=? AND key='sha'", (task_id,))}
 
 
-def stage_rule(conn, task, item):
+def relation(repo, base, sha):
+    """How sha relates to base: "descendant", "equal-patch", "other", or None (undecidable)."""
+    if not (valid_sha(base) and valid_sha(sha)):
+        return None
+    rc = git(repo, "merge-base", "--is-ancestor", base, sha, check=False).returncode
+    if rc == 0:
+        return "descendant"
+    if rc != 1:
+        return None
+    try:
+        a, b = _patch_ids(repo, ["diff-tree", "-p", base]), _patch_ids(repo, ["diff-tree", "-p", sha])
+    except ProbeFailure:
+        return None
+    return "equal-patch" if a and a == b else "other"
+
+
+def _refs_only(item):
+    """A branch row on an existing task: branch and tip refs, no stage, never refs.sha."""
+    refs = {k: v for k, v in (item.get("refs") or {}).items() if k != "sha"}
+    out = {k: v for k, v in item.items() if k not in ("stage", "refs")}
+    return {**out, "refs": refs} if refs else out
+
+
+def stage_rule(conn, repo, task, item, branch_row=False):
     """("apply", item) | ("held", reason) | ("unchanged", why) for a row hitting an existing task."""
     if task["stage"] in TERMINAL:
         return "unchanged", f"task is {task['stage']}"
+    if branch_row:
+        return "apply", _refs_only(item)
     sha = (item.get("refs") or {}).get("sha")
     current = task["refs"].get("sha")
     if sha and sha != current and sha in _seen_shas(conn, task["id"]):
@@ -93,11 +138,16 @@ def stage_rule(conn, task, item):
         return "apply", (item if target not in RANK and cur in RANK else keep_stage)
     if RANK[target] > RANK[cur]:
         return "apply", item
-    if sha and sha == current:
+    if not sha:
+        return "apply", keep_stage
+    if sha == current:
         return "held", "stage conflict"
-    if sha:
-        return "apply", item  # a sha the task never had: rework
-    return "apply", keep_stage
+    found = relation(repo, current, sha)
+    if found in ("descendant", "equal-patch"):
+        return "apply", item  # rework on newer work
+    if found is None:
+        return "held", "ancestry unknown"
+    return "unchanged", f"not a descendant of {current[:12]}"
 
 
 def _event(conn, task_id, now, action, evidence):
@@ -120,13 +170,15 @@ def apply_row(conn, policy, repo, now, source, row, collides):
         if not hits:
             if source.get("alias_only"):
                 return "skipped", "reason=alias_only unknown id"
+            if row.get("branch_row"):
+                item = {**item, "stage": "building"}
             title = item.get("title") or f"{raw} (discovered by {source['name']})"
             task_id = importer.create_from_item(conn, policy, repo, now, raw, {**item, "title": title},
                                                 item["stage_since"])
             _event(conn, task_id, now, "add", row["evidence"])
             return "add", f"stage={item.get('stage', 'planned')}"
         task = task_dict(get_task(conn, hits.pop()))
-        verdict, out = stage_rule(conn, task, item)
+        verdict, out = stage_rule(conn, repo, task, item, row.get("branch_row", False))
         if verdict == "held":
             importer.hold(conn, now, raw, item, src, out)
             return "held", f"reason={out}"
@@ -150,10 +202,26 @@ def _resolved(source, repo):
     return out
 
 
-def _source(conn, policy, repo, now, source, state, fetched, counts, lines):
+def _dead(policy, source, state, now, rows, errors, counts, lines):
+    """Dead alarm: once per drop to zero, reported on at most dead_report_runs runs, then cleared."""
+    name = source["name"]
+    entry = state.get(name) or {}
+    previous, runs = int(entry.get("rows") or 0), int(entry.get("dead_runs") or 0)
+    if rows:
+        state[name] = {"rows": len(rows), "dead_runs": 0, "at": iso(now)}
+    elif not errors and previous > 0 and not source.get("allow_empty"):
+        limit = int(policy.get("dead_report_runs") or 3)
+        runs += 1
+        counts["dead"] += 1
+        lines.append(f"DEAD source={name} rows=0 previous={previous} report={runs}/{limit}")
+        cleared = runs >= limit
+        state[name] = {"rows": 0 if cleared else previous, "dead_runs": 0 if cleared else runs, "at": iso(now)}
+
+
+def _source(conn, policy, repo, now, source, state, fetch_errors, counts, lines):
     name = source["name"]
     try:
-        rows, errors = read(_resolved(source, repo), repo, fetched)
+        rows, errors = read(_resolved(source, repo), repo, fetch_errors)
     except SourceError as exc:
         counts["errors"] += 1
         lines.append(f"ERROR - source={name} {exc}")
@@ -161,14 +229,13 @@ def _source(conn, policy, repo, now, source, state, fetched, counts, lines):
     for label, msg in errors:
         counts["errors"] += 1
         lines.append(f"ERROR {label} source={name} {msg}")
-    previous = int((state.get(name) or {}).get("rows") or 0)
-    if not rows and not errors and previous > 0:
-        counts["dead"] += 1
-        lines.append(f"DEAD source={name} rows=0 previous={previous}")
-    elif rows:
-        state[name] = {"rows": len(rows), "at": iso(now)}
+    _dead(policy, source, state, now, rows, errors, counts, lines)
     counts["rows"] += len(rows)
-    rows = latest_per_id(rows)
+    rows, conflicts = latest_per_id(rows)
+    for row in conflicts:
+        importer.hold(conn, now, str(row["id"]).strip(), row["item"], f"discover:{name}", "verdict conflict")
+        counts["held"] += 1
+        lines.append(f"HELD {row['id']} source={name} reason=verdict conflict sha={_sha(row)}")
     colliding = importer.colliding(conn, [r["item"] for r in rows])
     for i, row in enumerate(rows):
         try:
@@ -184,14 +251,25 @@ def run(conn, policy, repo, now, ledger_path, apply, only=None):
     sources = load_sources(policy, only)
     counts = {k: 0 for k in COUNTS}
     counts["sources"] = len(sources)
-    lines, fetched = [], set()
+    lines, fetch_errors = [], {}
     state = _load_state(ledger_path)
+    branch_sources = [s for s in sources if s["kind"] == "git-branches"]
+    if apply:  # every fetch happens before any transaction opens
+        timeout = int(policy.get("fetch_timeout_s") or 60)
+        for remote in sorted({str(s.get("remote", "origin")) for s in branch_sources if s.get("fetch", True)}):
+            err = fetch_remote(repo, remote, timeout)
+            if err:
+                fetch_errors[remote] = err
+    else:
+        for source in branch_sources:
+            age = ref_age(repo, source)
+            lines.append(f"REFS source={source['name']} no fetch (dry) ref_age={'unknown' if age is None else f'{age}s'}")
     if not apply:
         conn.execute("BEGIN")
     try:
         for source in sources:
             with acting(f"discover:{source['name']}"):
-                _source(conn, policy, repo, now, source, state, fetched, counts, lines)
+                _source(conn, policy, repo, now, source, state, fetch_errors, counts, lines)
     finally:
         if not apply:
             conn.execute("ROLLBACK")
@@ -205,4 +283,4 @@ def summary_line(counts):
     return " ".join(f"{k}={counts[k]}" for k in COUNTS)
 
 
-__all__ = ["run", "summary_line", "load_sources", "stage_rule", "latest_per_id"]
+__all__ = ["run", "summary_line", "load_sources", "stage_rule", "latest_per_id", "relation"]

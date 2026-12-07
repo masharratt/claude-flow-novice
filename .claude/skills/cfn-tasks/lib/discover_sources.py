@@ -10,12 +10,16 @@ import glob
 import json
 import os
 import re
+import signal
+import subprocess
 
-from ledger import NAME_RE, git, iso, parse_time
+from landprobe import ProbeFailure, reflog_age
+from ledger import NAME_RE, Refused, git, iso, parse_time, validate_name
 
 KINDS = ("file-glob", "tsv", "json", "git-branches")
 SET_FIELDS = ("title", "owner", "group", "plan_start", "plan_end", "estimate", "notes")
 TEMPLATE_RE = re.compile(r"\{(\w+)\}")
+ANY_LINE_CAP = 200  # match.line "any" reads at most this many lines of a file
 
 
 class SourceError(Exception):
@@ -42,6 +46,11 @@ def validate(source, seen):
     for key in (source.get("set") or {}):
         if key != "stage" and not key.startswith("refs.") and key not in SET_FIELDS:
             bad.append(f"{name}.set.{key} allowed=[stage, refs.<k>, {', '.join(SET_FIELDS)}]")
+    line = (source.get("match") or {}).get("line", 1) if isinstance(source.get("match"), dict) else 1
+    if line != "any" and not (isinstance(line, int) and not isinstance(line, bool) and line >= 1):
+        bad.append(f"{name}.match.line={line!r} allowed=[int >= 1, \"any\"]")
+    if source.get("kind") == "git-branches" and (source.get("set") or {}).get("stage") not in (None, "building"):
+        bad.append(f"{name}.set.stage branch rows only create at building (existing tasks: refs only)")
     for where, spec in (("match", source.get("match")), ("id", source.get("id"))):
         if isinstance(spec, dict) and spec.get("regex"):
             try:
@@ -83,6 +92,11 @@ def build(source, raw_id, values, since, evidence, defaults=None):
             item["refs"][key[len("refs."):]] = fill(spec, values)
         else:
             item[key] = fill(str(spec), values)
+    for key, value in item["refs"].items():
+        try:
+            validate_name(f"ref {key}", value)
+        except Refused as exc:
+            raise RowError(str(exc)) from exc
     if not item["refs"]:
         del item["refs"]
     if since is None:
@@ -124,6 +138,8 @@ def _match_line(path, match):
     which = match.get("line", 1)
     with open(path, encoding="utf-8", errors="replace") as fh:
         for n, line in enumerate(fh, 1):
+            if which == "any" and n > ANY_LINE_CAP:
+                return None
             line = line.rstrip("\r\n")
             if which == "any" or n == int(which):
                 m = regex.search(line)
@@ -225,36 +241,68 @@ def read_json(source, _repo):
 
 
 # ------------------------------------------------------------------ git-branches
-def read_git_branches(source, repo, fetched):
+def fetch_remote(repo, remote, timeout):
+    """Fetch one remote, bounded by timeout seconds. None, or the error text."""
+    try:
+        proc = subprocess.Popen(["git", "-C", repo, "fetch", "--quiet", "--prune", "--", remote],
+                                stdout=subprocess.DEVNULL, stderr=subprocess.PIPE, start_new_session=True)
+    except OSError as exc:
+        return f"fetch {remote} failed: {exc}"
+    try:
+        _, err = proc.communicate(timeout=timeout)
+    except subprocess.TimeoutExpired:
+        os.killpg(proc.pid, signal.SIGKILL)  # the whole group: transport helpers hold the pipe too
+        proc.communicate()
+        return f"fetch {remote} timed out after {timeout}s (fetch_timeout_s)"
+    if proc.returncode != 0:
+        return f"fetch {remote} failed: {' '.join(err.decode('utf-8', 'replace').split())[:300]}"
+    return None
+
+
+def _refs(repo, source):
     remote = str(source.get("remote", "origin"))
-    if source.get("fetch", True) and remote not in fetched:
-        proc = git(repo, "fetch", "--quiet", "--prune", "--", remote, check=False)
-        if proc.returncode != 0:
-            raise SourceError(f"fetch {remote} failed: {' '.join(proc.stderr.split())}")
-        fetched.add(remote)
     patterns = [f"refs/remotes/{remote}/{p}" for p in source["patterns"]]
     proc = git(repo, "for-each-ref", "--format=%(refname)%09%(objectname)%09%(committerdate:unix)", *patterns,
                check=False)
     if proc.returncode != 0:
         raise SourceError(f"for-each-ref failed: {' '.join(proc.stderr.split())}")
+    return remote, [line.split("\t") for line in sorted(proc.stdout.splitlines())]
+
+
+def ref_age(repo, source):
+    """Oldest reflog age (seconds) among the source's refs, or None when unknown or no refs."""
+    try:
+        _, refs = _refs(repo, source)
+        return max(reflog_age(repo, ref) for ref, _, _ in refs) if refs else None
+    except (SourceError, ProbeFailure):
+        return None
+
+
+def read_git_branches(source, repo, fetch_errors):
+    """Rows from refs already present; fetching happens once per run before any transaction."""
+    remote = str(source.get("remote", "origin"))
+    if remote in fetch_errors:
+        raise SourceError(fetch_errors[remote])
+    remote, refs = _refs(repo, source)
     rows, errors = [], []
     prefix = f"refs/remotes/{remote}/"
-    for line in sorted(proc.stdout.splitlines()):
-        ref, sha, date = line.split("\t")
+    for ref, sha, date in refs:
         branch = ref[len(prefix):]
 
         def row(ref=ref, sha=sha, date=date, branch=branch):
             values = {"branch": branch, "sha": sha, "date": iso(int(date)), "name": branch, "path": ref}
             got = _id_from(source.get("id"), branch, ref)
             raw = got if isinstance(got, str) else got[0]
-            return build(source, raw, values, int(date), {"ref": ref}, {"branch": branch, "sha": sha})
+            out = build(source, raw, values, int(date), {"ref": ref}, {"branch": branch, "tip": sha, "sha": sha})
+            out["branch_row"] = True
+            return out
         _safe(row, rows, errors, ref)
     return rows, errors
 
 
-def read(source, repo, fetched):
+def read(source, repo, fetch_errors):
     """(rows, row errors) of one source; raises SourceError when it cannot be read at all."""
     kind = source["kind"]
     if kind == "git-branches":
-        return read_git_branches(source, repo, fetched)
+        return read_git_branches(source, repo, fetch_errors)
     return {"file-glob": read_file_glob, "tsv": read_tsv, "json": read_json}[kind](source, repo)

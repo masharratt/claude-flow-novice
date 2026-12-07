@@ -66,7 +66,10 @@ def _discover_first(conn, policy, repo, now, path, act):
     if not (act and policy.get("discover_on_reconcile")):
         return [], 0
     lines, counts, code = discover.run(conn, policy, repo, now, path, apply=True)
-    return [*lines, f"DISCOVER {discover.summary_line(counts)}"], code
+    # A dead source is a probe-style failure here: reported, exit 1 at most (2 stays "ledger unreadable").
+    lines = [f"PROBE-FAIL discover:{ln.split()[1].split('=', 1)[1]} dead {' '.join(ln.split()[2:])}"
+             if ln.startswith("DEAD ") else ln for ln in lines]
+    return [*lines, f"DISCOVER {discover.summary_line(counts)}"], min(code, 1)
 
 
 def cmd_discover(args, repo, policy, path, now, rule):

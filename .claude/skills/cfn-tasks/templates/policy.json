@@ -84,5 +84,7 @@
   "queries": {},
   "probe_overrides": [],
   "discover": [],
-  "discover_on_reconcile": false
+  "discover_on_reconcile": false,
+  "dead_report_runs": 3,
+  "fetch_timeout_s": 60
 }

@@ -22,7 +22,6 @@ export CFN_TASKS_WHOAMI_CMD=""
 T0=1764547200                      # 2025-12-01T00:00:00Z, synthetic clock origin
 SHA_A=aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa1
 SHA_B=bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb2
-SHA_C=ccccccccccccccccccccccccccccccccccccccc3
 
 eq()  { assert_equals "$1" "$2" "$3" || true; }
 has() { assert_contains "$1" "$2" "$3" || true; }
@@ -106,55 +105,92 @@ test_d1_file_glob_dry_then_apply() {
 }
 
 # ---------------------------------------------------------------- D2
+# commit <branch> <base>: a commit on <branch> (created from <base> when new), echo its sha
+commit() {
+    if git -C "$T/work" rev-parse -q --verify "refs/heads/$1" >/dev/null; then git -C "$T/work" checkout -q "$1"
+    else git -C "$T/work" checkout -q -b "$1" "$2"; fi
+    echo "$1 $RANDOM" >> "$T/work/${1//\//_}.txt"; git -C "$T/work" add -A; git -C "$T/work" commit -qm "w $1"
+    git -C "$T/work" rev-parse HEAD
+    git -C "$T/work" checkout -q main
+}
 test_d2_stage_rules() {
-    log_step "D2 GIVEN tasks found by reviews; stage moves forward only"
+    log_step "D2 GIVEN tasks found by reviews on real commits; stage moves forward only"
     fresh_env d2
-    review zz-a REVIEW_ZZ-A_OPUS.md "PASS $SHA_A" 100
-    review zz-b REVIEW_ZZ-B_OPUS.md "FAIL $SHA_B" 100
+    local a d b c e c2 fake=ddddddddddddddddddddddddddddddddddddddd4
+    a=$(commit zz-a main); d=$(commit zz-a main)          # d is a descendant of a
+    b=$(commit zz-b main); c=$(commit zz-b2 main); e=$(commit zz-e main)
+    # same patch as c on another parent (on main itself the replay could be byte-identical, same sha)
+    git -C "$T/work" checkout -q -b zz-c2 "$e"
+    git -C "$T/work" cherry-pick "$c" >/dev/null; c2=$(git -C "$T/work" rev-parse HEAD)
+    git -C "$T/work" checkout -q main
+    review zz-a REVIEW_ZZ-A_OPUS.md "PASS $a" 100
+    review zz-b REVIEW_ZZ-B_OPUS.md "FAIL $b" 100
     policy "[$(reviews_src)]"
     at 1000; ct discover --apply
     eq 0 "$RC" "D2 seed apply exits 0"
 
     log_step "D2 WHEN ZZ-B gets a PASS on a new sha (later file)"
-    review zz-b REVIEW_ZZ-B_FABLE.md "PASS $SHA_C" 500
+    review zz-b REVIEW_ZZ-B_FABLE.md "PASS $c" 500
     at 2000; ct discover --apply
     eq passed "$(stage_of ZZ-B)" "D2 building -> passed on a PASS"
-    eq "$SHA_C" "$(ref_of ZZ-B sha)" "D2 sha follows the newest review"
+    eq "$c" "$(ref_of ZZ-B sha)" "D2 sha follows the newest review"
     has "$OUT" "UPDATE ZZ-B" "D2 update line"
 
-    log_step "D2 WHEN ZZ-A gets a FAIL on the SAME sha it passed on"
-    review zz-a REVIEW_ZZ-A_SONNET.md "FAIL $SHA_A" 600
+    log_step "D2 WHEN ZZ-A's review turns FAIL on the SAME sha it passed on (a later run)"
+    review zz-a REVIEW_ZZ-A_OPUS.md "FAIL $a" 600
     at 3000; ct discover --apply
     eq 1 "$RC" "D2 FAIL after PASS on the same sha exits 1"
     has "$OUT" "HELD ZZ-A" "D2 held line"
     eq passed "$(stage_of ZZ-A)" "D2 stage not regressed"
     eq 1 "$(sql "SELECT count(*) FROM held_imports WHERE import_id='ZZ-A' AND reason='stage conflict'")" "D2 held row with reason"
 
-    log_step "D2 WHEN ZZ-A gets a FAIL on a NEWER sha"
-    review zz-a REVIEW_ZZ-A_SONNET.md "FAIL $SHA_B" 700
+    log_step "D2 WHEN ZZ-A gets a FAIL on a DESCENDANT of its sha"
+    review zz-a REVIEW_ZZ-A_OPUS.md "FAIL $d" 700
     at 4000; ct discover --apply
-    eq building "$(stage_of ZZ-A)" "D2 FAIL on a newer sha moves to building (rework)"
-    eq "$SHA_B" "$(ref_of ZZ-A sha)" "D2 rework sha recorded"
+    eq building "$(stage_of ZZ-A)" "D2 FAIL on a descendant sha moves to building (rework)"
+    eq "$d" "$(ref_of ZZ-A sha)" "D2 rework sha recorded"
 
     log_step "D2 WHEN an older review re-reads after the rework"
-    rm "$T/trials/zz-a/REVIEW_ZZ-A_SONNET.md"
+    review zz-a REVIEW_ZZ-A_OPUS.md "PASS $a" 800
     at 5000; ct discover --apply
-    eq building "$(stage_of ZZ-A)" "D2 a stale PASS on an old sha does not move it back"
+    eq building "$(stage_of ZZ-A)" "D2 a stale PASS on an old sha does not move it"
+
+    log_step "D2 WHEN ZZ-B gets a FAIL on an unrelated sha"
+    review zz-b REVIEW_ZZ-B_SONNET.md "FAIL $e" 900
+    at 5100; ct discover --apply
+    eq 0 "$RC" "D2 unrelated-sha FAIL exits 0"
+    eq passed "$(stage_of ZZ-B)" "D2 unrelated sha never moves a task back"
+    eq "$c" "$(ref_of ZZ-B sha)" "D2 unrelated sha not recorded"
+    has "$OUT" "not a descendant" "D2 unchanged line says why"
+
+    log_step "D2 WHEN ZZ-B gets a FAIL on a sha the repo does not have"
+    review zz-b REVIEW_ZZ-B_SONNET.md "FAIL $fake" 950
+    at 5200; ct discover --apply
+    eq 1 "$RC" "D2 undecidable ancestry exits 1"
+    eq passed "$(stage_of ZZ-B)" "D2 undecidable ancestry never moves a task back"
+    eq 1 "$(sql "SELECT count(*) FROM held_imports WHERE import_id='ZZ-B' AND reason='ancestry unknown'")" "D2 held: ancestry unknown"
+
+    log_step "D2 WHEN ZZ-B gets a FAIL on a patch-equal (rebased) sha"
+    review zz-b REVIEW_ZZ-B_SONNET.md "FAIL $c2" 990
+    at 5300; ct discover --apply
+    eq no "$([ "$c2" = "$c" ] && echo yes || echo no)" "D2 control: the rebased sha differs"
+    eq building "$(stage_of ZZ-B)" "D2 FAIL on an equal-patch sha moves to building"
 
     log_step "D2 WHEN a source maps to landed"
-    mkdir -p "$T/land"; printf 'lane\ttask\n1\tZZ-B\n' > "$T/land/l.tsv"
+    rm -rf "$T/trials"
+    mkdir -p "$T/land"; printf 'lane\ttask\n1\tZZ-A\n' > "$T/land/l.tsv"
     policy '[{"name":"bad","kind":"tsv","path":"'"$T"'/land/l.tsv","id":{"column":"task"},"set":{"stage":"landed"},"stage_since":"mtime"}]'
     at 6000; ct discover --apply
     eq 1 "$RC" "D2 a landed mapping exits 1"
     has "$OUT" "errors=1" "D2 landed mapping is a row error"
-    eq passed "$(stage_of ZZ-B)" "D2 never moved to landed"
+    eq building "$(stage_of ZZ-A)" "D2 never moved to landed"
 
-    log_step "D2 WHEN a source without a sha says building for a passed task"
-    policy '[{"name":"back","kind":"tsv","path":"'"$T"'/land/l.tsv","id":{"column":"task"},"set":{"stage":"building","refs.lane":"{lane}"},"stage_since":"mtime"}]'
+    log_step "D2 WHEN a source without a sha says planned for a building task"
+    policy '[{"name":"back","kind":"tsv","path":"'"$T"'/land/l.tsv","id":{"column":"task"},"set":{"stage":"planned","refs.lane":"{lane}"},"stage_since":"mtime"}]'
     at 7000; ct discover --apply
     eq 0 "$RC" "D2 backward-without-sha exits 0"
-    eq passed "$(stage_of ZZ-B)" "D2 never moved backward"
-    eq 1 "$(ref_of ZZ-B lane)" "D2 other fields still applied"
+    eq building "$(stage_of ZZ-A)" "D2 never moved backward"
+    eq 1 "$(ref_of ZZ-A lane)" "D2 other fields still applied"
 }
 
 # ---------------------------------------------------------------- D3
@@ -218,6 +254,42 @@ test_d4_git_branches() {
     eq "$(iso $((T0 + 300)))" "$(sql "SELECT stage_since FROM tasks WHERE id='zz-g2'")" "D4 stage_since = tip commit date"
     eq "" "$(stage_of zz-g3)" "D4 other/* ignored"
 
+    log_step "D4 WHEN land/* tips are rebased under passed and landing tasks"
+    ct add ZZ-P --title p --stage passed --sha "$sha1"
+    ct add ZZ-L --title l --stage landing --sha "$sha1"
+    local p
+    for b in land/zz-p land/zz-l; do
+        git -C "$T/work" checkout -q -b "$b" main
+        echo "$b" > "$T/work/${b//\//_}.txt"; git -C "$T/work" add -A; git -C "$T/work" commit -qm "rebased $b"
+        git -C "$T/work" push -q origin "$b"; git -C "$T/work" checkout -q main
+    done
+    p=$(git -C "$T/work" rev-parse land/zz-p)
+    ct discover --apply
+    eq 0 "$RC" "D4 rebased tips exit 0"
+    eq passed "$(stage_of ZZ-P)" "D4 branch row never moves passed back"
+    eq landing "$(stage_of ZZ-L)" "D4 branch row never moves landing back"
+    eq "$sha1" "$(ref_of ZZ-P sha)" "D4 branch row keeps the reviewed sha"
+    eq "$p" "$(ref_of ZZ-P tip)" "D4 branch row records the tip"
+    eq land/zz-p "$(ref_of ZZ-P branch)" "D4 branch row records the branch"
+    eq 0 "$(sql "SELECT count(*) FROM held_imports")" "D4 branch rows never hold"
+
+    log_step "D4 WHEN a dry run reads branches"
+    policy '[{"name":"gone","kind":"git-branches","remote":"nosuch","patterns":["fleet/*"]}]'
+    ct discover
+    eq 0 "$RC" "D4 dry never fetches (no fetch error)"
+    has "$OUT" "REFS source=gone no fetch (dry)" "D4 dry reports it used existing refs"
+    has "$OUT" "ref_age=" "D4 dry reports ref age"
+
+    log_step "D4 WHEN a fetch hangs past fetch_timeout_s"
+    git -C "$T/work" config protocol.ext.allow always
+    git -C "$T/work" remote add slow "ext::sh -c sleep% 20"
+    policy '[{"name":"slow","kind":"git-branches","remote":"slow","patterns":["fleet/*"]}]' '{"fetch_timeout_s": 1}'
+    local t0=$SECONDS
+    ct discover --apply
+    eq 1 "$RC" "D4 fetch timeout exits 1"
+    has "$OUT" "timed out" "D4 fetch timeout named"
+    eq yes "$([ $((SECONDS - t0)) -lt 10 ] && echo yes || echo no)" "D4 fetch bounded by fetch_timeout_s"
+
     log_step "D4 WHEN the remote is unreachable"
     policy '[{"name":"gone","kind":"git-branches","remote":"nosuch","patterns":["fleet/*"]}]'
     ct discover --apply
@@ -274,6 +346,23 @@ test_d6_dead_source_filter_json() {
     eq 2 "$RC" "D6 dead source exits 2 (apply)"
     ct discover --apply
     eq 2 "$RC" "D6 still dead on the next run (previous count kept)"
+    ct discover --apply
+    eq 2 "$RC" "D6 dead reported a third time"
+    ct discover --apply
+    eq 0 "$RC" "D6 alarm clears after dead_report_runs (3) reports"
+    hasnt "$OUT" "DEAD" "D6 no dead line once cleared"
+    review zz-d REVIEW_ZZ-D_OPUS.md "PASS $SHA_A" 100
+    ct discover --apply
+    eq 0 "$RC" "D6 source back: exit 0"
+    rm -rf "$T/trials"
+    ct discover --apply
+    eq 2 "$RC" "D6 a new drop to zero fires again"
+
+    log_step "D6 WHEN an allow_empty source reads zero rows"
+    policy "[{\"name\":\"lanes\",\"kind\":\"tsv\",\"allow_empty\":true,\"path\":\"$T/lanes.tsv\",\"id\":{\"column\":\"task\"},\"stage_since\":\"mtime\"}]"
+    printf 'task\n' > "$T/lanes.tsv"
+    ct discover --apply
+    eq 0 "$RC" "D6 allow_empty source is never dead"
 }
 
 # ---------------------------------------------------------------- D7
@@ -288,6 +377,10 @@ test_d7_reconcile_hook_and_example() {
     ct reconcile --act
     eq building "$(stage_of ZZ-R)" "D7 reconcile --act runs discover --apply first"
     has "$OUT" "DISCOVER sources=1" "D7 reconcile prints the discover summary"
+    rm -rf "$T/trials"
+    ct reconcile --act
+    eq 1 "$RC" "D7 a dead source makes reconcile exit 1, never 2"
+    has "$OUT" "PROBE-FAIL discover:reviews dead" "D7 dead source reported as a probe failure"
 
     log_step "D7 the example policy lists the four MDTWII sources"
     local kinds
@@ -300,6 +393,61 @@ test_d7_reconcile_hook_and_example() {
     hasnt "$OUT" "invalid" "D7 example sources are all valid"
 }
 
+# ---------------------------------------------------------------- D8
+test_d8_reviews_and_branches_together() {
+    log_step "D8 GIVEN a reviews source and a branches source over the same tasks"
+    fresh_env d8
+    local m1 m2 order
+    m1=$(commit fleet/zz-m1 main); m2=$(commit fleet/zz-m2 main)
+    git -C "$T/work" push -q origin fleet/zz-m1 fleet/zz-m2
+    review zz-m1 REVIEW_ZZ-M1_OPUS.md "PASS $m1" 100
+    review zz-m2 REVIEW_ZZ-M2_OPUS.md "FAIL $m2" 100
+    local br='{"name":"branches","kind":"git-branches","remote":"origin","patterns":["fleet/*"],"id":{"regex":"^fleet/(?P<id>.+)$"},"set":{"stage":"building"}}'
+    for order in "$br, $(reviews_src)" "$(reviews_src), $br"; do
+        export CFN_TASKS_DB="$T/ledger-${#order}.db"
+        policy "[$order]"
+        at 1000; ct discover --apply
+        eq 0 "$RC" "D8 first run exits 0"
+        has "$OUT" "held=0" "D8 first run holds nothing"
+        eq passed "$(stage_of zz-m1)$(stage_of ZZ-M1)" "D8 PASS on the tip -> passed"
+        at 2000; ct discover --apply
+        eq 0 "$RC" "D8 second run exits 0"
+        has "$OUT" "add=0 update=0 held=0" "D8 second run is stable"
+    done
+}
+
+# ---------------------------------------------------------------- D9
+test_d9_conflicting_verdicts() {
+    log_step "D9 GIVEN PASS and FAIL for one id on one sha in one run"
+    fresh_env d9
+    review zz-v REVIEW_ZZ-V_OPUS.md "PASS $SHA_A" 100
+    review zz-v REVIEW_ZZ-V_SONNET.md "FAIL $SHA_A" 200
+    policy "[$(reviews_src)]"
+    at 1000; ct discover --apply
+    eq 1 "$RC" "D9 conflicting verdicts exit 1"
+    has "$OUT" "held=2" "D9 both verdicts held"
+    eq "" "$(stage_of ZZ-V)" "D9 no task created from a conflict"
+    eq 2 "$(sql "SELECT count(*) FROM held_imports WHERE reason='verdict conflict'")" "D9 held as verdict conflict"
+}
+
+# ---------------------------------------------------------------- D10
+test_d10_validation() {
+    log_step "D10 GIVEN invalid match.line, a late 'any' match and a bad ref value"
+    fresh_env d10
+    policy '[{"name":"x","kind":"file-glob","glob":"'"$T"'/h/*.md","match":{"line":"first","regex":"x"}}]'
+    ct discover
+    eq 2 "$RC" "D10 match.line must be an int or any"
+    has "$OUT" "x.match.line" "D10 bad match.line named"
+    mkdir -p "$T/h"
+    { for _ in $(seq 1 250); do echo filler; done; echo READY; } > "$T/h/HANDOFF_ZZ-H1.md"
+    { echo READY; } > "$T/h/HANDOFF_ZZ-H2.md"
+    policy '[{"name":"h","kind":"file-glob","glob":"'"$T"'/h/HANDOFF_*.md","match":{"line":"any","regex":"^READY$"},"id":{"regex":"HANDOFF_(?P<id>.+)\\.md$"},"set":{"refs.note":"{path} x"}}]'
+    ct discover
+    hasnt "$OUT" "ZZ-H1" "D10 'any' stops after 200 lines"
+    has "$OUT" "errors=1" "D10 a ref value with a space is a row error"
+    has "$OUT" "invalid ref note" "D10 ref value validated by name rules"
+}
+
 test_d1_file_glob_dry_then_apply
 test_d2_stage_rules
 test_d3_tsv_aliases_alias_only
@@ -307,4 +455,7 @@ test_d4_git_branches
 test_d5_json_and_templates
 test_d6_dead_source_filter_json
 test_d7_reconcile_hook_and_example
+test_d8_reviews_and_branches_together
+test_d9_conflicting_verdicts
+test_d10_validation
 print_test_summary
