@@ -11,6 +11,7 @@ import sys
 
 import ops
 import probes
+import queries
 import reconcile as rec
 from landprobe import ProbeFailure
 from ledger import LedgerError, Refused, connect, now_epoch, parse_time, repo_dir, resolve_ledger
@@ -83,6 +84,21 @@ def build_parser():
     pr = sub.add_parser("probe", help="run a probe: JSON task list on stdin, facts on stdout")
     pr.add_argument("name")
     sub.add_parser("where", help="print ledger, policy and repo paths")
+    ow = sub.add_parser("owner", help="owner maintenance")
+    ow_sub = ow.add_subparsers(dest="owner_cmd", required=True)
+    rn = ow_sub.add_parser("rename", help="rename an owner/fallback across all open tasks")
+    rn.add_argument("old")
+    rn.add_argument("new")
+    st = sub.add_parser("status", help="one-screen summary: counts per stage, overdue, my tasks")
+    st.add_argument("--owner")
+    st.add_argument("--stage")
+    st.add_argument("--json", action="store_true")
+    q = sub.add_parser("query", help="run a built-in view (v_open, v_overdue, v_by_owner, v_waiting_on, v_recent)"
+                                     " or a saved SELECT-only query from policy \"queries\"")
+    q.add_argument("name")
+    fmt = q.add_mutually_exclusive_group()
+    fmt.add_argument("--json", action="store_true")
+    fmt.add_argument("--tsv", action="store_true")
     return p
 
 
@@ -120,6 +136,18 @@ def cmd_reconcile(args, repo, policy, path, now, rule):
     return code
 
 
+def cmd_read(args, policy, path, rule, now):
+    """status / query: read-only connection, exit 2 on zero tasks."""
+    conn = queries.connect_ro(path, rule)
+    if args.cmd == "status":
+        data = queries.status(conn, now, owner=args.owner, stage=args.stage)
+        print(json.dumps(data, indent=2) if args.json else queries.status_text(data))
+        return 2 if conn.execute("SELECT count(*) FROM tasks").fetchone()[0] == 0 else 0
+    cols, rows = queries.run_query(conn, policy, args.name)
+    print(queries.render(cols, rows, args.json))
+    return 0
+
+
 def _one_line(exc):
     return " ".join(str(exc).split())
 
@@ -139,7 +167,9 @@ def run(argv):
         tasks = json.load(sys.stdin)
         print(json.dumps(probes.run(args.name, repo, policy, tasks), indent=2))
         return 0
-    writer = args.cmd in ("add", "move", "assign", "note", "snooze", "import")
+    if args.cmd in ("status", "query"):
+        return cmd_read(args, policy, path, rule, now)
+    writer = args.cmd in ("add", "move", "assign", "note", "snooze", "import", "owner")
     conn = connect(path, create=writer, rule=rule)
     if args.cmd == "add":
         refs = {k: v for k, v in (("sha", args.sha), ("branch", args.branch)) if v}
@@ -154,6 +184,9 @@ def run(argv):
     elif args.cmd == "assign":
         ops.assign(conn, policy, now, args.id, args.owner, args.deadline)
         print(f"assigned {args.id} -> {args.owner}")
+    elif args.cmd == "owner":
+        changed = ops.rename_owner(conn, now, args.old, args.new)
+        print(f"renamed={len(changed)} {args.old} -> {args.new} fields=[{', '.join(changed)}]")
     elif args.cmd == "note":
         ops.note(conn, now, args.id, args.text)
         print(f"noted {args.id}")

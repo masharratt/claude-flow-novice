@@ -1,5 +1,5 @@
 {
-  "_doc": "cfn-tasks policy defaults. A project overrides any key in <repo>/.cfn-tasks/policy.json (or CFN_TASKS_POLICY); objects merge key by key. Limits live here as named keys, never as literals in code. \"ledger\": ledger path (~ expanded, relative = from the main worktree root); CFN_TASKS_DB beats it, the XDG state dir is the fallback.",
+  "_doc": "cfn-tasks policy defaults. A project overrides any key in <repo>/.cfn-tasks/policy.json (or CFN_TASKS_POLICY); objects merge key by key. Limits live here as named keys, never as literals in code. \"ledger\": ledger path (~ expanded, relative = from the main worktree root); CFN_TASKS_DB beats it, the XDG state dir is the fallback. \"queries\": name -> one SELECT/WITH statement, run read-only by `cfn-tasks query <name>`.",
   "ledger": null,
   "main_ref": {
     "remote": "origin",
@@ -42,5 +42,6 @@
     "command": null,
     "kind": "ask"
   },
-  "heartbeat_file": null
+  "heartbeat_file": null,
+  "queries": {}
 }

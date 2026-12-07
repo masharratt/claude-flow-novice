@@ -40,11 +40,23 @@ CT="$HOME/.claude/skills/cfn-tasks/cli/cfn-tasks"
 "$CT" import --json rows.json --seed   # one-shot seeding; without --seed: upsert by alias, unknown ids held
 "$CT" import --json rows.json --seed --since-now   # allow records with no evidence time (warned)
 "$CT" export --json
+"$CT" owner rename old-master mdtwii-master   # bulk owner/fallback rename across open tasks, event per field
 "$CT" reconcile [--act] [--json] [--quiet]   # dry by default; --quiet = one line per breach + summary
 ```
 
 ## Import evidence time
 Each seeded record needs `stage_since` (ISO or epoch) or `stage_since_from: {"file": "<path>"}` (that file's mtime at import time; relative paths resolve from the JSON file's directory; a missing file refuses the record). A record with neither is refused unless `--since-now` is passed, which seeds it at now and prints a `WARN` line: seeding at now hid every breach in the MDTWII dry trial.
+
+## Asking the ledger
+Read-only: `status` and `query` open the ledger with SQLite `mode=ro` and `PRAGMA query_only`. Built-in views (also created in the schema, so `sqlite3 -readonly` works too): `v_open` (id, title, stage, owner, deadline, overdue_minutes, waiting_on, last_evidence), `v_overdue`, `v_by_owner`, `v_waiting_on` (blocked task, blocker id, blocker stage), `v_recent` (events in the last 24 h). Views use the wall clock; `status` uses the ledger clock. Saved queries live in policy `"queries": {"name": "SELECT ..."}`; anything but one SELECT/WITH statement is refused.
+```bash
+"$CT" status                                  # counts per stage + overdue list
+"$CT" status --owner mdtwii-master            # ... plus my open tasks
+"$CT" status --stage blocked --json           # one stage, machine-readable
+"$CT" query v_overdue --tsv                   # what is late, by how many minutes
+"$CT" query v_waiting_on                      # what each blocked task waits on
+"$CT" query my-saved-query --json             # a team's saved SELECT from policy.json
+```
 
 ## Model
 - Stages: planned ready assigned building review passed landing landed rework blocked parked dropped. Terminal: landed, dropped.

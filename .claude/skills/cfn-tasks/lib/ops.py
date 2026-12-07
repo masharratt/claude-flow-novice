@@ -153,6 +153,24 @@ def assign(conn, policy, now, raw, owner, deadline=None):
     return changed
 
 
+def rename_owner(conn, now, old, new):
+    """Bulk-rename an owner/fallback across open tasks; one event per changed field."""
+    validate_name("owner", new)
+    changed = []
+    with write_tx(conn):
+        rows = conn.execute("SELECT * FROM tasks WHERE (owner=? OR fallback=?) AND stage NOT IN (?, ?) ORDER BY id",
+                            (old, old, *TERMINAL)).fetchall()
+        for row in rows:
+            for field in ("owner", "fallback"):
+                if row[field] == old:
+                    conn.execute(f"UPDATE tasks SET {field}=?, updated_at=? WHERE id=?", (new, iso(now), row["id"]))
+                    add_event(conn, row["id"], now, field=field, old=old, new=new, note="owner rename")
+                    changed.append(f"{row['id']}.{field}")
+    if not changed:
+        raise Refused(f"no open task owned by it missing=[{old}]")
+    return changed
+
+
 def note(conn, now, raw, text):
     """A note is a reply: it is recorded and never moves or closes anything."""
     with write_tx(conn):

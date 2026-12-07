@@ -591,6 +591,87 @@ test_non_utf8_diff() {
     has "$(sql "SELECT evidence FROM events WHERE task_id='ZZ-U1' AND to_stage='landed'")" '"method": "patch-id"' "UTF8 matched by patch-id"
 }
 
+# ---------------------------------------------------------------- owner rename + team queries
+test_owner_rename() {
+    log_step "OWNER GIVEN open tasks owned by an old session name"
+    fresh_env owners
+    write_policy '{"main_ref":{"remote":""},"stages":{"passed":{"owner_role":null,"fallback_role":null}}}'
+    at 0
+    ct add ZZ-O1 --title a --stage passed --owner old-master
+    ct add ZZ-O2 --title b --stage review --owner old-master
+    ct add ZZ-O3 --title c --stage passed --owner someone-else
+    ct add ZZ-O4 --title d --stage dropped --owner old-master --reason fixture
+    ct assign ZZ-O3 mdtwii-master
+    eq 0 "$RC" "OWNER assign accepts a session name like mdtwii-master"
+    eq mdtwii-master "$(sql "SELECT owner FROM tasks WHERE id='ZZ-O3'")" "OWNER assign stored the session name"
+    python3 -c 'import sqlite3,sys; c=sqlite3.connect(sys.argv[1]); c.execute("UPDATE tasks SET fallback=? WHERE id=?", ("old-master","ZZ-O3")); c.commit()' "$CFN_TASKS_DB"
+    ct owner rename old-master mdtwii-master
+    eq 0 "$RC" "OWNER rename exits 0"
+    has "$OUT" "renamed=3" "OWNER rename reports owner + fallback changes"
+    eq "mdtwii-master|mdtwii-master" "$(sql "SELECT group_concat(owner,'|') FROM tasks WHERE id IN ('ZZ-O1','ZZ-O2')")" "OWNER open tasks renamed"
+    eq mdtwii-master "$(sql "SELECT fallback FROM tasks WHERE id='ZZ-O3'")" "OWNER fallback renamed too"
+    eq old-master "$(sql "SELECT owner FROM tasks WHERE id='ZZ-O4'")" "OWNER terminal tasks untouched"
+    eq 3 "$(sql "SELECT count(*) FROM events WHERE field IN ('owner','fallback') AND old='old-master' AND new='mdtwii-master'")" "OWNER one event per changed field"
+    ct owner rename old-master 'bad name;x'
+    eq 1 "$RC" "OWNER rename refuses an invalid new name"
+    ct owner rename nobody-here mdtwii-master
+    eq 1 "$RC" "OWNER rename with no matching open task exits 1"
+    has "$OUT" "missing=[nobody-here]" "OWNER rename names the unmatched owner"
+}
+
+test_team_queries() {
+    log_step "QUERY GIVEN a small ledger"
+    fresh_env queries
+    write_policy '{"main_ref":{"remote":""},"queries":{"mine":"SELECT id, stage FROM tasks WHERE owner = '"'"'landing'"'"' ORDER BY id","sneaky":"DELETE FROM tasks WHERE id = '"'"'ZZ-Q1'"'"'","chained":"SELECT 1; DELETE FROM tasks WHERE id = '"'"'ZZ-Q1'"'"'","cte":"WITH x AS (SELECT 1) DELETE FROM tasks WHERE id = '"'"'ZZ-Q1'"'"'"}}'
+    at 0
+    ct add ZZ-Q0 --title dep
+    ct add ZZ-Q1 --title one --stage passed
+    ct add ZZ-Q2 --title two --stage landing
+    ct add ZZ-Q3 --title blocked
+    ct move ZZ-Q3 blocked --reason "waits for q0" --until $((T0 + DAY)) --blocked-by ZZ-Q0
+    ct note ZZ-Q1 "fixture note"
+    at $((3 * DAY))
+    log_step "QUERY views exist in the schema"
+    eq "v_by_owner v_open v_overdue v_recent v_waiting_on" "$(sql "SELECT group_concat(name,' ') FROM (SELECT name FROM sqlite_master WHERE type='view' ORDER BY name)")" "QUERY five read-only views created with the schema"
+    ct query v_open --tsv
+    eq 0 "$RC" "QUERY v_open runs"
+    has "$OUT" "overdue_minutes" "QUERY v_open has overdue minutes"
+    has "$OUT" "waiting_on" "QUERY v_open has waiting_on"
+    has "$OUT" "last_evidence" "QUERY v_open has last evidence"
+    ct query v_overdue --json
+    has "$OUT" '"id": "ZZ-Q1"' "QUERY v_overdue lists the overdue task"
+    ct query v_waiting_on --tsv
+    has "$OUT" "ZZ-Q3	ZZ-Q0" "QUERY v_waiting_on shows what blocks"
+    ct query v_by_owner --tsv
+    has "$OUT" "landing	passed	1" "QUERY v_by_owner counts per owner per stage"
+    ct query v_recent --tsv
+    eq 0 "$RC" "QUERY v_recent runs"
+    ct query mine --json
+    eq 0 "$RC" "QUERY saved query runs"
+    has "$OUT" '"id": "ZZ-Q2"' "QUERY saved query returns rows"
+    ct query sneaky
+    eq 1 "$RC" "QUERY write statement in a saved query refused"
+    has "$OUT" "SELECT-only" "QUERY refusal says SELECT-only"
+    ct query chained
+    eq 1 "$RC" "QUERY chained statement refused"
+    ct query cte
+    eq 1 "$RC" "QUERY WITH ... DELETE refused (read-only connection)"
+    eq 1 "$(sql "SELECT count(*) FROM tasks WHERE id='ZZ-Q1'")" "QUERY refused queries changed nothing"
+    ct query no-such-view
+    eq 1 "$RC" "QUERY unknown name refused"
+    has "$OUT" "missing=[no-such-view]" "QUERY unknown name named"
+    log_step "STATUS one-screen summary"
+    ct status
+    eq 0 "$RC" "STATUS exits 0"
+    has "$OUT" "passed=1" "STATUS counts per stage"
+    has "$OUT" "OVERDUE ZZ-Q1" "STATUS lists overdue tasks"
+    ct status --owner landing --json
+    has "$OUT" '"mine"' "STATUS --json has my tasks"
+    has "$OUT" '"ZZ-Q2"' "STATUS --owner lists that owner's tasks"
+    ct status --stage blocked
+    has "$OUT" "ZZ-Q3" "STATUS --stage filters"
+}
+
 # ---------------------------------------------------------------- AC10
 writer() {
     local p=$1 i
@@ -625,6 +706,8 @@ test_review_fixes
 test_trial_feedback
 test_ledger_resolver
 test_non_utf8_diff
+test_owner_rename
+test_team_queries
 test_ac1_replay_audit_items
 test_ac2_reply_never_moves
 test_ac3_landed_requires_probe

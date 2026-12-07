@@ -13,6 +13,8 @@ import time
 from contextlib import contextmanager
 from datetime import datetime, timezone
 
+from views import schema_sql
+
 STAGES = ("planned", "ready", "assigned", "building", "review", "passed", "landing",
           "landed", "rework", "blocked", "parked", "dropped")
 TERMINAL = ("landed", "dropped")
@@ -43,6 +45,8 @@ CREATE TRIGGER IF NOT EXISTS events_append_only_u BEFORE UPDATE ON events
 CREATE TRIGGER IF NOT EXISTS events_append_only_d BEFORE DELETE ON events
   BEGIN SELECT RAISE(ABORT, 'events are append-only'); END;
 """
+
+SCHEMA += schema_sql()
 
 
 class LedgerError(Exception):
