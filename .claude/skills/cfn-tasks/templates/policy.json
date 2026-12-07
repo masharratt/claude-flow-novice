@@ -1,0 +1,45 @@
+{
+  "_doc": "cfn-tasks policy defaults. A project overrides any key in <repo>/.cfn-tasks/policy.json (or CFN_TASKS_POLICY); objects merge key by key. Limits live here as named keys, never as literals in code.",
+  "main_ref": {
+    "remote": "origin",
+    "branch": "main",
+    "fetch": true,
+    "max_ref_age_minutes": 60
+  },
+  "stages": {
+    "passed": {
+      "sla_minutes": 1440,
+      "owner_role": "landing",
+      "fallback_role": "master",
+      "probe": "git-landed"
+    },
+    "landing": {
+      "sla_minutes": 720,
+      "owner_role": "landing",
+      "fallback_role": "master",
+      "probe": "git-landed"
+    },
+    "rework": {
+      "sla_minutes": 1440,
+      "owner_role": null,
+      "fallback_role": "master",
+      "probe": null
+    }
+  },
+  "disabled_stages": [],
+  "roles": {},
+  "default_role": "master",
+  "probes": {},
+  "ladder": {
+    "l2_after_minutes": 240
+  },
+  "snooze_cap_per_stage": 2,
+  "probe_skip_breach_ticks": 3,
+  "squash_scan_commits": 500,
+  "mail": {
+    "enabled": false,
+    "command": null,
+    "kind": "ask"
+  },
+  "heartbeat_file": null
+}

@@ -3,7 +3,7 @@
 
 # State Machines
 
-**Last Updated:** 2026-12-04 wiki sync
+**Last Updated:** 2026-12-07 wiki sync
 
 ## Table of Contents
 
@@ -11,6 +11,7 @@
 - [2. Send-later message](#2-send-later-message)
 - [3. Bounced message](#3-bounced-message)
 - [4. Mailbox role name](#4-mailbox-role-name)
+- [5. Task stage](#5-task-stage)
 
 ## 1. Acceptance-check result
 
@@ -188,6 +189,88 @@ stateDiagram-v2
   s2 --> s1
   s1 --> s0
   s2 --> s0
+```
+
+## 5. Task stage
+
+**Source:** .claude/skills/cfn-tasks/lib/ops.py:92
+
+Persisted tasks.stage in the ledger. move accepts any open stage to any other allowed stage; the list below shows the intended forward path plus the guarded side exits. Only landed (probe proof) and dropped (reason) are terminal.
+
+### States
+
+| State | Meaning |
+|---|---|
+| planned | Task recorded, no deadline until a project opts in. |
+| ready | Cleared to start. |
+| assigned | An owner holds it. |
+| building | Work in progress. |
+| review | Awaiting review. |
+| passed | Review passed; the reconciler owns noticing that it never landed (SLA applies from here). |
+| landing | In the landing queue. |
+| landed | Terminal. Work is on main per the land probe. |
+| rework | Passed work that no longer merges cleanly. |
+| blocked | Needs reason, until and blocked_by task ids. |
+| parked | Needs reason and until. |
+| dropped | Terminal. Needs a reason. |
+
+### Transitions
+
+| From | To | Trigger | Guard |
+|---|---|---|---|
+| [*] | planned | add (default stage) | Valid id; stage not disabled by policy |
+| planned | ready | move | Task open; stage enabled |
+| ready | assigned | move | Task open; stage enabled |
+| assigned | building | move | Task open; stage enabled |
+| building | review | move | Task open; stage enabled |
+| review | passed | move | Task open; stage enabled |
+| passed | landing | move | Task open; stage enabled |
+| passed | landed | move or reconcile --act auto move | Land probe reports landed on a fresh main ref |
+| landing | landed | move or reconcile --act auto move | Land probe reports landed on a fresh main ref |
+| passed | rework | move | Task open; stage enabled |
+| building | blocked | move | reason, until and blocked_by supplied |
+| building | parked | move | reason and until supplied |
+| blocked | building | move | Task open |
+| parked | building | move | Task open |
+| rework | review | move | Task open |
+| building | dropped | move | reason supplied |
+| landed | [*] | terminal | No further moves accepted |
+| dropped | [*] | terminal | No further moves accepted |
+
+### Diagram
+
+```mermaid
+stateDiagram-v2
+  state "planned" as s0
+  state "ready" as s1
+  state "assigned" as s2
+  state "building" as s3
+  state "review" as s4
+  state "passed" as s5
+  state "landing" as s6
+  state "landed" as s7
+  state "rework" as s8
+  state "blocked" as s9
+  state "parked" as s10
+  state "dropped" as s11
+  [*] --> s0
+  s0 --> s1
+  s1 --> s2
+  s2 --> s3
+  s3 --> s4
+  s4 --> s5
+  s5 --> s6
+  s5 --> s7
+  s6 --> s7
+  s5 --> s8
+  s3 --> s9
+  s3 --> s10
+  s9 --> s3
+  s10 --> s3
+  s8 --> s4
+  s3 --> s11
+  s7 --> [*]
+  s11 --> [*]
 ```
 
 

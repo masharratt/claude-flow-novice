@@ -1,0 +1,6 @@
+#!/usr/bin/env bash
+# cfn-tasks: one task ledger and one reconciler for fleets (Phase A).
+# Thin wrapper; the logic lives in ../lib/*.py (Python 3.12 stdlib only).
+set -euo pipefail
+HERE="$(cd "$(dirname "$(readlink -f "${BASH_SOURCE[0]}")")" && pwd)"
+exec python3 -B "$HERE/../lib/cli.py" "$@"

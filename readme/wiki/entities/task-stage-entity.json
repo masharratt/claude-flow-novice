@@ -1,0 +1,148 @@
+{
+  "name": "Task stage",
+  "capability": "cfn-tasks",
+  "source": ".claude/skills/cfn-tasks/lib/ops.py:92",
+  "description": "Persisted tasks.stage in the ledger. move accepts any open stage to any other allowed stage; the list below shows the intended forward path plus the guarded side exits. Only landed (probe proof) and dropped (reason) are terminal.",
+  "states": [
+    "planned",
+    "ready",
+    "assigned",
+    "building",
+    "review",
+    "passed",
+    "landing",
+    "landed",
+    "rework",
+    "blocked",
+    "parked",
+    "dropped"
+  ],
+  "meanings": {
+    "planned": "Task recorded, no deadline until a project opts in.",
+    "ready": "Cleared to start.",
+    "assigned": "An owner holds it.",
+    "building": "Work in progress.",
+    "review": "Awaiting review.",
+    "passed": "Review passed; the reconciler owns noticing that it never landed (SLA applies from here).",
+    "landing": "In the landing queue.",
+    "landed": "Terminal. Work is on main per the land probe.",
+    "rework": "Passed work that no longer merges cleanly.",
+    "blocked": "Needs reason, until and blocked_by task ids.",
+    "parked": "Needs reason and until.",
+    "dropped": "Terminal. Needs a reason."
+  },
+  "transitions": [
+    {
+      "from": "[*]",
+      "to": "planned",
+      "trigger": "add (default stage)",
+      "guard": "Valid id; stage not disabled by policy"
+    },
+    {
+      "from": "planned",
+      "to": "ready",
+      "trigger": "move",
+      "guard": "Task open; stage enabled"
+    },
+    {
+      "from": "ready",
+      "to": "assigned",
+      "trigger": "move",
+      "guard": "Task open; stage enabled"
+    },
+    {
+      "from": "assigned",
+      "to": "building",
+      "trigger": "move",
+      "guard": "Task open; stage enabled"
+    },
+    {
+      "from": "building",
+      "to": "review",
+      "trigger": "move",
+      "guard": "Task open; stage enabled"
+    },
+    {
+      "from": "review",
+      "to": "passed",
+      "trigger": "move",
+      "guard": "Task open; stage enabled"
+    },
+    {
+      "from": "passed",
+      "to": "landing",
+      "trigger": "move",
+      "guard": "Task open; stage enabled"
+    },
+    {
+      "from": "passed",
+      "to": "landed",
+      "trigger": "move or reconcile --act auto move",
+      "guard": "Land probe reports landed on a fresh main ref"
+    },
+    {
+      "from": "landing",
+      "to": "landed",
+      "trigger": "move or reconcile --act auto move",
+      "guard": "Land probe reports landed on a fresh main ref"
+    },
+    {
+      "from": "passed",
+      "to": "rework",
+      "trigger": "move",
+      "guard": "Task open; stage enabled"
+    },
+    {
+      "from": "building",
+      "to": "blocked",
+      "trigger": "move",
+      "guard": "reason, until and blocked_by supplied"
+    },
+    {
+      "from": "building",
+      "to": "parked",
+      "trigger": "move",
+      "guard": "reason and until supplied"
+    },
+    {
+      "from": "blocked",
+      "to": "building",
+      "trigger": "move",
+      "guard": "Task open"
+    },
+    {
+      "from": "parked",
+      "to": "building",
+      "trigger": "move",
+      "guard": "Task open"
+    },
+    {
+      "from": "rework",
+      "to": "review",
+      "trigger": "move",
+      "guard": "Task open"
+    },
+    {
+      "from": "building",
+      "to": "dropped",
+      "trigger": "move",
+      "guard": "reason supplied"
+    },
+    {
+      "from": "landed",
+      "to": "[*]",
+      "trigger": "terminal",
+      "guard": "No further moves accepted"
+    },
+    {
+      "from": "dropped",
+      "to": "[*]",
+      "trigger": "terminal",
+      "guard": "No further moves accepted"
+    }
+  ],
+  "id": "task-stage-entity",
+  "capability_refs": [
+    "cfn-tasks"
+  ]
+}

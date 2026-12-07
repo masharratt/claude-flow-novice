@@ -1,0 +1,110 @@
+{
+  "fid": "cfn-tasks",
+  "name": "Closing fleet tasks on proof, not on messages",
+  "status": "dev",
+  "status_reason": "Phase A implemented with an acceptance suite (AC1-AC10); not rolled out to any fleet and not run against production ledgers. This page is a source review, not a certification.",
+  "description": "One task ledger and a dry-by-default reconciler: a task reaches landed only when a probe finds its work on main, and overdue tasks walk a deduped escalation ladder.",
+  "purpose": "Fleet task state was split across plans, start and end logs, mail and session context, and trackers closed items on a message rather than on the outcome, so 12 passed items never landed. cfn-tasks keeps one record per task, treats every other store as evidence, and lets a reconciler compare the ledger with git reality.",
+  "reviewed_at": "2026-12-07",
+  "dependencies": "Python 3 with sqlite3, git; cfn-mailbox only when policy enables mail.",
+  "sources": [
+    {
+      "path": ".claude/skills/cfn-tasks/lib/ledger.py",
+      "line": 16,
+      "claim": "STAGES is the closed stage vocabulary; TERMINAL is landed and dropped.",
+      "sha256": "7fbe9efe7b2a5c882d9962aa6bc115c77fec939575b54348d7219f93f8ade693"
+    },
+    {
+      "path": ".claude/skills/cfn-tasks/lib/ops.py",
+      "line": 92,
+      "claim": "move validates the stage, refuses terminal tasks, requires reasons for drop, blocked and parked, and runs the land probe before landed.",
+      "sha256": "83a300fb85fdead80e5e84e057d03c777e2af53378ec012bef9aade4522ff1dd"
+    },
+    {
+      "path": ".claude/skills/cfn-tasks/lib/landprobe.py",
+      "line": 70,
+      "claim": "The land probe checks patch equivalence against a freshly fetched main ref.",
+      "sha256": "7b22fd34572c698f93bbf5d8675911a5916452e89902e1d99cf0df31e14c33e6"
+    },
+    {
+      "path": ".claude/skills/cfn-tasks/lib/reconcile.py",
+      "line": 210,
+      "claim": "The reconciler auto-moves passed or landing tasks to landed on probe proof, re-reading the stage inside the transaction.",
+      "sha256": "e0e0f9c91ff091ac2bb60fbf375381497357ea454be9ed537ff618343c631372"
+    },
+    {
+      "path": ".claude/skills/cfn-tasks/SKILL.md",
+      "line": 45,
+      "claim": "Skill contract: model, reconcile behavior and what is not in Phase A.",
+      "sha256": "ff1e7d79f06d595afb943cba7a4c0e499f44e196e0141643ebc6d85629f645b1"
+    },
+    {
+      "path": "docs/FEATURE_cfn-tasks.md",
+      "line": 40,
+      "claim": "Design: principles, probes, ladder, rollout phases and acceptance criteria.",
+      "sha256": "d949d5edcce5999dc77ba913a5f56b7d77b409f6948467f94e16c75390f17a4b"
+    },
+    {
+      "path": "tests/test-cfn-tasks.sh",
+      "line": 91,
+      "claim": "Acceptance suite for AC1-AC10; evidence of coverage, not of a passing run today.",
+      "sha256": "1d06728c0d2b85ce0e458944263540569cbbf134626a4818d67e0fe4f340d5bf"
+    }
+  ],
+  "flow": [
+    {
+      "title": "Record one task",
+      "detail": "add creates the single record for a task with a stage, owner and deadline derived from policy; aliases map alternate ids to it.",
+      "source": ".claude/skills/cfn-tasks/lib/ops.py",
+      "line": 59
+    },
+    {
+      "title": "Move stages, with proof for landed",
+      "detail": "move changes the stage and writes an append-only event. A move to landed first runs the land probe and is refused unless it reports landed. A reply or note never moves a stage.",
+      "source": ".claude/skills/cfn-tasks/lib/ops.py",
+      "line": 92
+    },
+    {
+      "title": "Probe reality",
+      "detail": "The land probe compares the task's sha or branch with a freshly fetched main ref using patch equivalence, so rebased or squashed landings count; a stale ref is a probe failure.",
+      "source": ".claude/skills/cfn-tasks/lib/landprobe.py",
+      "line": 70
+    },
+    {
+      "title": "Reconcile",
+      "detail": "reconcile runs the stage probes, auto-moves passed or landing tasks to landed on proof, then checks deadlines and structural breaches. Dry by default; --act enables moves and mail.",
+      "source": ".claude/skills/cfn-tasks/lib/reconcile.py",
+      "line": 210
+    },
+    {
+      "title": "Escalate overdue work",
+      "detail": "Breaches walk a ladder one step per tick, deduped in the alerts table, grouped per owner into one mail. Snoozes are capped per stage.",
+      "source": ".claude/skills/cfn-tasks/lib/reconcile.py",
+      "line": 125
+    }
+  ],
+  "failures": [
+    "move to landed refused: the land probe failed or the fetched ref is stale. Push the work, fetch, rerun; do not force the stage.",
+    "Probe failure: recorded as an alert on the probe and the task is left untouched this tick. Fix the probe command or git remote.",
+    "reconcile exit 2: zero tasks read or ledger unreadable. Check CFN_TASKS_DB and the project slug.",
+    "Third snooze in one stage is refused and alerts; resolve the stage instead of pushing it back."
+  ],
+  "change_guidance": [
+    "Change stages in lib/ledger.py STAGES, then trace ops.py, reconcile.py, policy.json and the test suite.",
+    "Change landing proof in lib/landprobe.py; keep tests AC3 and AC6 in tests/test-cfn-tasks.sh green.",
+    "Change escalation in lib/reconcile.py and the policy ladder keys; limits stay named policy keys."
+  ],
+  "limitations": [
+    "Phase A only: no watch tasks, L2 reassign, action executor, handoff, Gantt view or tmux probes.",
+    "Rework has no auto-land until the Phase B merge-tree probe exists.",
+    "Not yet adopted by MDTWII or the cfn-fleet roster; the ledger is per project per host."
+  ],
+  "id": "cfn-tasks",
+  "evidence": [],
+  "domains": [
+    "delivery-loop"
+  ],
+  "unknowns": [
+    "Phase B/C rollout against a real fleet is unreviewed."
+  ]
+}

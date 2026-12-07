@@ -5,9 +5,12 @@
   "capabilities": [
     "loop-orchestration",
     "task-verification",
-    "test-result-parsing"
+    "test-result-parsing",
+    "cfn-tasks"
   ],
-  "entities": [],
+  "entities": [
+    "task-stage-entity"
+  ],
   "shared_contracts": [],
   "unknowns": [
     "Domain page is map-derived, not yet source-reviewed."

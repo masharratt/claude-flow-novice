@@ -50,12 +50,14 @@
     "wiki-portal",
     "fleet-dashboard",
     "fleet-remote-hosts",
-    "agent-mailbox"
+    "agent-mailbox",
+    "cfn-tasks"
   ],
   "entities": [
     "acceptance-check-result-entity",
     "send-later-message-entity",
     "bounced-message-entity",
-    "mailbox-role-name-entity"
+    "mailbox-role-name-entity",
+    "task-stage-entity"
   ]
 }

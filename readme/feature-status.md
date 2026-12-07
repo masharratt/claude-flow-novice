@@ -3,7 +3,7 @@
 
 # Feature Status
 
-**Last Updated:** 2026-12-04 wiki sync
+**Last Updated:** 2026-12-07 wiki sync
 
 ## Status Rollup
 
@@ -11,7 +11,7 @@
 |---|---|
 | prod | 0 |
 | beta | 2 |
-| dev | 34 |
+| dev | 35 |
 | stub | 2 |
 | deprecated | 0 |
 
@@ -51,6 +51,7 @@ Authored capabilities come first. Directory entries are an inventory, not indepe
 | Fleet run dashboard | dev | Self-contained HTML dashboard from roster.tsv: live polling cards and tiles, glossary key, per-card attach command with Copy and gated Open in terminal, Live view of each worker's pane, a Sessions panel of every live Claude session, a Messages panel of the project's mailbox traffic, and archived-run hiding. | fleet-roster | Source changed; explanation needs review. Implemented and verified against a Playwright browser suite (tests/test-cfn-fleet-dashboard-ui.cjs) covering the glossary legend, term and status tooltips, notes clamp, live updates, attach command Copy and Open in terminal via a stub launcher; run against synthetic rosters, not a real multi-session run. |
 | Fleet workers on a remote host | beta | fleet spawn --host runs a worker on a server over ssh, inside Claude's Bash sandbox and a systemd CPU/memory scope, with Edit deny rules on the server deny list. The Mac roster stays authoritative: the worker commits locally and reports to a server outbox and, through its mail hook, to the master by mail (fleet watch applies it; fleet sync pulls the files by hand or while the mailbox is down), land fetches the lane from the fleet clone and refuses diffs outside claims. | fleet-roster | Source changed; explanation needs review. First real lane (MDTWII WS350, docs) ran end to end 2026-10-13. Host sandbox, caps and no-push landing added 2026-10-13 and pass the stub-ssh suites; not yet run on the live server. |
 | Agent mailbox between sessions | beta | Sessions mail each other across machines and people over one hosted Redis. Readers build inbox keys themselves, quarantine forged to/from and show each msg_id once (a retried queued send is not stored twice, and the listener never wakes a session for a repeat); sessions can claim stable role names; fleet workers get coordinator mail from their master and queue outgoing mail that the hook sends from a detached drain; a name already held by another live pane on the host is refused and the session gets its own (claimed name, then status-bar name, then project-id); a watcher wakes idle tmux panes (a new key starts just before its sessions' first heartbeat); room mail is shown at the next prompt and never wakes a pane; the hook shows held mail first and alone, reads project and person inboxes only on a prompt (in parallel), and plain read prints "No new mail." when empty; mailbox.sh stats flags loops and floods from the log; inside the Claude Code sandbox, redis-cli reaches the server through a local relay over the sandbox proxy. | - | Source changed; explanation needs review. Stages 1-4 live on the Mac and the VPS. Stages 4b, 5 and the CFN side of 6 (fleet workers on the mailbox: role names, coordinator tier, worker outbound queue, mesh rules: main-checkout project names, room mail never wakes, mailbox.sh stats) pass the offline suites; not yet deployed, and live ACL users need ~claim:<owner>:* and ~alias:<owner>:* first. |
+| Closing fleet tasks on proof, not on messages | dev | One task ledger and a dry-by-default reconciler: a task reaches landed only when a probe finds its work on main, and overdue tasks walk a deduped escalation ladder. | Python 3 with sqlite3, git; cfn-mailbox only when policy enables mail. | Phase A only: no watch tasks, L2 reassign, action executor, handoff, Gantt view or tmux probes. See the capability page for full limits. |
 | api-gateway | dev | Express JWT authentication service that issues, refreshes, revokes and validates access tokens with Redis backing, rate limiting and shell test suites for gateway callers. | - | Source changed; explanation needs review. Curated status |
 | artifacts | dev | Storage area for agent task outputs: project scope schema SQL with validation queries and example agent workspace deliverables. Mostly one-off outputs, not maintained product code. | - | Source changed; explanation needs review. Curated status |
 | benchmark | dev | Benchmark suite measuring CFN infrastructure options: Node versus Rust message bus throughput, agent messaging latency, load tests and spawn cost, driven by one runner script. | - | Source changed; explanation needs review. Curated status |
@@ -157,6 +158,10 @@ Authored capabilities come first. Directory entries are an inventory, not indepe
 ### Agent mailbox between sessions
 
 [Read the execution flow](wiki/agent-mailbox/wiki.md). Stages 1-4 live on the Mac and the VPS. Stages 4b, 5 and the CFN side of 6 (fleet workers on the mailbox: role names, coordinator tier, worker outbound queue, mesh rules: main-checkout project names, room mail never wakes, mailbox.sh stats) pass the offline suites; not yet deployed, and live ACL users need ~claim:<owner>:* and ~alias:<owner>:* first.
+
+### Closing fleet tasks on proof, not on messages
+
+[Read the execution flow](wiki/cfn-tasks/wiki.md). Phase A implemented with an acceptance suite (AC1-AC10); not rolled out to any fleet and not run against production ledgers. This page is a source review, not a certification.
 
 ### api-gateway
 
