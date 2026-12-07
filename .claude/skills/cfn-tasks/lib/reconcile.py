@@ -147,6 +147,7 @@ class Tick:
         if level >= 2:
             due.append(("L2", fallback_addr))
         breach = {"task": task, "kind": kind, "missing": missing, "key": key, "level": level,
+                  "delivered": delivered,
                   "pending": [(lvl, addr) for lvl, addr in due if addr and f"{lvl}:{addr}" not in delivered],
                   "recipients": [(lvl, addr) for lvl, addr in due if addr]}
         self.breaches.append(breach)
@@ -169,8 +170,14 @@ class Tick:
             text = self._mail_text(addr, items)
             ids = sorted({b["task"]["id"] for _, b in items})
             if not (self.act and mail.get("enabled")):
+                # Dry: print the group once. "D" markers (not "L") record it was shown, so a later
+                # switch-on of mail still delivers it; without --act nothing is recorded.
+                if self.act and not any(f"D{lvl}:{addr}" not in b["delivered"] for lvl, b in items):
+                    continue
                 self.lines.append(f"MAIL dry to={addr} tasks=[{', '.join(ids)}]")
                 self.lines.extend("  " + line for line in text.splitlines())
+                if self.act:
+                    self._mark(items, addr, "D")
                 continue
             cmd = os.environ.get("CFN_TASKS_MAIL_CMD") or mail.get("command") or \
                 os.path.expanduser("~/.claude/skills/cfn-mailbox/mailbox.sh") + " send"
@@ -186,25 +193,25 @@ class Tick:
                 continue
             self.acted += 1
             self.lines.append(f"MAIL sent to={addr} tasks=[{', '.join(ids)}]")
-            with write_tx(self.conn):
-                for lvl, b in items:
-                    row = self._alert(b["task"]["id"], b["task"]["stage"], b["key"])
-                    done = sorted(set(json.loads(row["delivered_to"])) | {f"{lvl}:{addr}"})
-                    self.conn.execute("UPDATE alerts SET delivered_to=? WHERE task_id=? AND stage=? AND key=?",
-                                      (json.dumps(done), b["task"]["id"], b["task"]["stage"], b["key"]))
+            self._mark(items, addr, "")
+
+    def _mark(self, items, addr, prefix):
+        with write_tx(self.conn):
+            for lvl, b in items:
+                row = self._alert(b["task"]["id"], b["task"]["stage"], b["key"])
+                done = sorted(set(json.loads(row["delivered_to"])) | {f"{prefix}{lvl}:{addr}"})
+                self.conn.execute("UPDATE alerts SET delivered_to=? WHERE task_id=? AND stage=? AND key=?",
+                                  (json.dumps(done), b["task"]["id"], b["task"]["stage"], b["key"]))
 
     def _mail_text(self, addr, items):
-        lines = [f"cfn-tasks: {len(items)} open breach(es) for {addr}. Mail never closes a task; resolve with the CLI."]
+        lines = [f"cfn-tasks: {len(items)} open breach(es) for {addr}. Mail never closes a task; only the CLI does."]
         for lvl, b in items:
             t = b["task"]
-            lines.append(f"- [{lvl}] {t['id']} {b['kind']} stage={t['stage']} owner={t['owner'] or '-'} "
+            lines.append(f"- [{lvl}] {shlex.quote(t['id'])} {b['kind']} stage={t['stage']} owner={t['owner'] or '-'} "
                          f"deadline={t['deadline_at'] or '-'} missing=[{', '.join(b['missing'])}]")
-            tid = shlex.quote(t["id"])
-            if stage_conf(self.policy, t["stage"]).get("probe") == "git-landed":
-                lines.append(f"  resolve: {CLI} move {tid} landed")
-            else:
-                lines.append(f"  resolve: {CLI} move {tid} <stage>")
-            lines.append(f"  or push back: {CLI} snooze {tid} --minutes 120 --reason '<why>'")
+        # Hints once per group, not per task.
+        lines.append(f"To resolve: {CLI} move <id> landed (land-probed stages) or {CLI} move <id> <stage>; "
+                     f"to push back: {CLI} snooze <id> --minutes 120 --reason '<why>' (2 per stage).")
         return "\n".join(lines)
 
     def _auto_land(self, task, facts):
@@ -263,11 +270,22 @@ def heartbeat(path, summary, code, now):
     os.replace(tmp, path)
 
 
-def reconcile(conn, policy, repo, now, act):
+def quiet_line(breach, now):
+    """BREACH <id> stage owner age over-SLA, nothing else (reconcile --quiet)."""
+    t = breach["task"]
+    age = (now - parse_time(t["stage_since"])) / 3600
+    deadline = parse_time(t["deadline_at"])
+    over = f"{(now - deadline) / 3600:.1f}h" if deadline else "-"
+    return (f"BREACH {t['id']} stage={t['stage']} owner={t['owner'] or '-'} age={age:.1f}h "
+            f"over_sla={over} kind={breach['kind']}")
+
+
+def reconcile(conn, policy, repo, now, act, quiet=False):
     tick = Tick(conn, policy, repo, now, act)
     summary = tick.run()
     code = 1 if summary["breaches"] or summary["probe_failures"] else 0
-    return tick.lines, summary, code
+    lines = [quiet_line(b, now) for b in tick.breaches] if quiet else tick.lines
+    return lines, summary, code
 
 
 __all__ = ["reconcile", "summary_line", "heartbeat"]

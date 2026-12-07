@@ -472,6 +472,57 @@ test_review_fixes() {
     if [ -s "$CFN_TASKS_HEARTBEAT" ]; then eq yes yes "R3 heartbeat still written"; else eq written missing "R3 heartbeat still written"; fi
 }
 
+# ---------------------------------------------------------------- MDTWII dry-trial feedback
+test_trial_feedback() {
+    log_step "TRIAL 1 GIVEN seed records without evidence time"
+    fresh_env trial
+    at $((10 * DAY))
+    echo '[{"id":"ZZ-T1","title":"no time","stage":"passed"}]' > "$T/nots.json"
+    ct import --json "$T/nots.json" --seed
+    eq 1 "$RC" "T1 seed record without stage_since refused"
+    has "$OUT" "missing=[stage_since" "T1 refusal names stage_since"
+    eq "" "$(sql "SELECT id FROM tasks WHERE id='ZZ-T1'")" "T1 refused record created nothing"
+    at 0; ct import --json "$T/nots.json" --seed --since-now
+    eq 0 "$RC" "T1 --since-now accepts it"
+    has "$OUT" "WARN ZZ-T1" "T1 --since-now warns"
+    at $((10 * DAY))
+    log_step "TRIAL 1 stage_since_from a file's mtime"
+    touch -d '@'"$((T0 + 2 * DAY))" "$T/pass-verdict.md"
+    printf '[{"id":"ZZ-T2","title":"f","stage":"passed","stage_since_from":{"file":"%s"}},{"id":"ZZ-T3","title":"g","stage":"passed","stage_since_from":{"file":"%s"}}]' \
+        "$T/pass-verdict.md" "$T/no-such-file.md" > "$T/fromfile.json"
+    ct import --json "$T/fromfile.json" --seed
+    eq 1 "$RC" "T1 a missing evidence file refuses that record"
+    eq 2025-12-03T00:00:00Z "$(sql "SELECT stage_since FROM tasks WHERE id='ZZ-T2'")" "T1 stage_since taken from the file mtime"
+    eq "" "$(sql "SELECT id FROM tasks WHERE id='ZZ-T3'")" "T1 missing-file record created nothing"
+    has "$OUT" "ZZ-T3" "T1 refusal names the record"
+
+    log_step "TRIAL 2 reconcile --quiet: one line per breach + summary"
+    write_policy '{"mail":{"enabled":false},"main_ref":{"remote":""}}'
+    at $((10 * DAY)); ct reconcile --act --quiet
+    hasnt "$OUT" "MAIL" "T2 quiet prints no mail block"
+    hasnt "$OUT" "snooze" "T2 quiet prints no snooze hint"
+    hasnt "$OUT" "resolve" "T2 quiet prints no move hint"
+    eq 2 "$(grep -c '^BREACH' <<<"$OUT" || true)" "T2 one line per breach"
+    eq 3 "$(printf '%s\n' "$OUT" | wc -l | tr -d ' ')" "T2 breach lines + summary only"
+    has "$OUT" "BREACH ZZ-T2 stage=passed owner=landing age=192.0h over_sla=168.0h" "T2 breach line carries id stage owner age over-SLA"
+    has "$OUT" "tasks=2 open=2 breaches=2" "T2 summary line"
+
+    log_step "TRIAL 3 hints once per alert group"
+    write_policy '{"main_ref":{"remote":""}}'
+    at $((10 * DAY + HOUR)); ct reconcile --act
+    eq 1 "$(mails)" "T3 one grouped mail"
+    eq 1 "$(grep -o 'snooze' "$MAIL_LOG" | wc -l | tr -d ' ')" "T3 snooze hint once in the group mail"
+    eq 1 "$(grep -o 'resolve' "$MAIL_LOG" | wc -l | tr -d ' ')" "T3 move hint once in the group mail"
+    write_policy '{"mail":{"enabled":false},"main_ref":{"remote":""}}'
+    echo '[{"id":"ZZ-T4","title":"h","stage":"passed","owner":"master","stage_since":"'"$T0"'"}]' > "$T/t4.json"
+    ct import --json "$T/t4.json" --seed
+    at $((10 * DAY + 2 * HOUR)); ct reconcile --act
+    eq 1 "$(grep -c 'MAIL dry to=landing-desk@test' <<<"$OUT" || true)" "T3 changed group printed once"
+    eq "$(grep -c '^MAIL dry' <<<"$OUT" || true)" "$(grep -o 'snooze' <<<"$OUT" | wc -l | tr -d ' ')" "T3 one hint per group, not per task"
+    at $((10 * DAY + 3 * HOUR)); ct reconcile --act
+    hasnt "$OUT" "MAIL dry" "T3 unchanged dry group not reprinted next run"
+}
+
 # ---------------------------------------------------------------- AC10
 writer() {
     local p=$1 i
@@ -503,6 +554,7 @@ test_ac10_concurrent_writers() {
 }
 
 test_review_fixes
+test_trial_feedback
 test_ac1_replay_audit_items
 test_ac2_reply_never_moves
 test_ac3_landed_requires_probe

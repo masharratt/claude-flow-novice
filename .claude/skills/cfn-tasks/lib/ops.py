@@ -1,5 +1,6 @@
 """Ledger writes (the single writer): add, move, assign, note, snooze, import; and reads."""
 import json
+import os
 
 import probes
 from landprobe import NAME as LAND_PROBE, ProbeFailure
@@ -183,9 +184,34 @@ def snooze(conn, policy, now, raw, until, reason=None):
 
 
 # ------------------------------------------------------------------ import
-def import_json(conn, policy, repo, now, items, *, seed=False, source=None):
+def evidence_time(item, now, since_now, base_dir):
+    """stage_since for a seeded record: given, or a file's mtime, or (only with --since-now) now.
+
+    Seeding with "now" hid every breach in the MDTWII dry trial, so it is opt-in and warned.
+    Returns (epoch, warning or None); raises Refused.
+    """
+    if item.get("stage_since") not in (None, ""):
+        try:
+            return parse_time(item["stage_since"]), None
+        except ValueError as exc:
+            raise Refused(f"bad stage_since unexpected=[{item['stage_since']}]") from exc
+    source = item.get("stage_since_from")
+    if source is not None:
+        path = source.get("file") if isinstance(source, dict) else None
+        if not path:
+            raise Refused("stage_since_from needs a file missing=[stage_since_from.file]")
+        path = path if os.path.isabs(path) else os.path.join(base_dir or os.getcwd(), path)
+        if not os.path.exists(path):
+            raise Refused(f"evidence file not found missing=[{path}]")
+        return int(os.path.getmtime(path)), None
+    if since_now:
+        return now, f"WARN {item.get('id')} stage_since absent, using now (--since-now)"
+    raise Refused("no evidence time missing=[stage_since or stage_since_from] (or pass --since-now)")
+
+
+def import_json(conn, policy, repo, now, items, *, seed=False, source=None, since_now=False, base_dir=None):
     """Seed (--seed creates unknown ids) or upsert by alias; unmatched ids are held, never created."""
-    report = {"created": [], "updated": [], "unchanged": [], "held": [], "refused": []}
+    report = {"created": [], "updated": [], "unchanged": [], "held": [], "refused": [], "warnings": []}
     for item in items:
         raw = str(item.get("id", "")).strip()
         if not raw:
@@ -199,12 +225,15 @@ def import_json(conn, policy, repo, now, items, *, seed=False, source=None):
         try:
             if not hits:
                 if seed:
+                    since, warning = evidence_time(item, now, since_now, base_dir)
                     add(conn, policy, repo, now, task_id=raw, title=item.get("title"),
                         stage=item.get("stage", "planned"), owner=item.get("owner"), refs=item.get("refs"),
                         aliases=item.get("aliases", []), deps=item.get("deps", []),
-                        project=item.get("project"), stage_since=item.get("stage_since"),
+                        project=item.get("project"), stage_since=since,
                         until=item.get("until"), reason=item.get("reason"))
                     report["created"].append(raw)
+                    if warning:
+                        report["warnings"].append(warning)
                 else:
                     _hold(conn, now, raw, item, source)
                     report["held"].append(raw)

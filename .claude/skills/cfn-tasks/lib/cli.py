@@ -72,11 +72,14 @@ def build_parser():
     im = sub.add_parser("import", help="seed (--seed) or upsert by alias from a JSON list")
     im.add_argument("--json", required=True, dest="path")
     im.add_argument("--seed", action="store_true", help="create unknown ids (one-shot seeding)")
+    im.add_argument("--since-now", action="store_true",
+                    help="seed records without stage_since/stage_since_from at now (warned)")
     ex = sub.add_parser("export", help="all tasks as JSON")
     ex.add_argument("--json", action="store_true", required=True)
     r = sub.add_parser("reconcile", help="compare ledger with probes, walk the ladder (dry unless --act)")
     r.add_argument("--act", action="store_true")
     r.add_argument("--json", action="store_true")
+    r.add_argument("--quiet", action="store_true", help="one line per breach + the summary line")
     pr = sub.add_parser("probe", help="run a probe: JSON task list on stdin, facts on stdout")
     pr.add_argument("name")
     sub.add_parser("where", help="print ledger, policy and repo paths")
@@ -98,7 +101,7 @@ def cmd_reconcile(args, repo, policy, path, now):
             return 0
     try:
         conn = connect(path, create=False)
-        lines, summary, code = rec.reconcile(conn, policy, repo, now, args.act)
+        lines, summary, code = rec.reconcile(conn, policy, repo, now, args.act, quiet=args.quiet)
     except LedgerError as exc:
         lines, summary, code = [f"LEDGER {exc}"], empty, 2
     except sqlite3.Error as exc:
@@ -163,7 +166,11 @@ def run(argv):
             items = json.load(fh)
         if not isinstance(items, list):
             raise Refused(f"import expects a JSON list missing=[list in {args.path}]")
-        report = ops.import_json(conn, policy, repo, now, items, seed=args.seed, source=args.path)
+        report = ops.import_json(conn, policy, repo, now, items, seed=args.seed, source=args.path,
+                                 since_now=args.since_now,
+                                 base_dir=os.path.dirname(os.path.abspath(args.path)))
+        for warning in report["warnings"]:
+            print(warning)
         for key in ("created", "updated", "unchanged", "held", "refused"):
             print(f"{key}=[{', '.join(report[key])}]")
         print(f"rows={len(items)} created={len(report['created'])} updated={len(report['updated'])} "

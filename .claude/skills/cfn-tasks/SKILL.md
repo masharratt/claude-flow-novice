@@ -38,9 +38,13 @@ CT="$HOME/.claude/skills/cfn-tasks/cli/cfn-tasks"
 "$CT" snooze B5-S1 --minutes 120 --reason "..."   # max 2 per stage, 3rd refused + alert
 "$CT" show B5-S1 ; "$CT" list --breach
 "$CT" import --json rows.json --seed   # one-shot seeding; without --seed: upsert by alias, unknown ids held
+"$CT" import --json rows.json --seed --since-now   # allow records with no evidence time (warned)
 "$CT" export --json
-"$CT" reconcile [--act] [--json]       # dry by default
+"$CT" reconcile [--act] [--json] [--quiet]   # dry by default; --quiet = one line per breach + summary
 ```
+
+## Import evidence time
+Each seeded record needs `stage_since` (ISO or epoch) or `stage_since_from: {"file": "<path>"}` (that file's mtime at import time; relative paths resolve from the JSON file's directory; a missing file refuses the record). A record with neither is refused unless `--since-now` is passed, which seeds it at now and prints a `WARN` line: seeding at now hid every breach in the MDTWII dry trial.
 
 ## Model
 - Stages: planned ready assigned building review passed landing landed rework blocked parked dropped. Terminal: landed, dropped.
@@ -53,6 +57,8 @@ CT="$HOME/.claude/skills/cfn-tasks/cli/cfn-tasks"
 2. `passed|landing` + land probe passes -> auto move to landed, event carries the evidence (method ancestor|cherry|patch-id, ref, ref age).
 3. Breaches: deadline/next_check passed, no owner on an SLA stage, blocked without until/blocked_by, blocked on a landed dep, snooze cap hit.
 4. Ladder, deduped per task+stage+kind|owner|deadline: L1 mail owner once; L2 mail fallback after `ladder.l2_after_minutes`. Mail is grouped: one per recipient per tick, only when it has an undelivered breach.
+- Mail and dry mail blocks list one group per recipient with the move/snooze hint once per group. With `--act` and mail off, a dry group is printed once and again only when its set changes.
+- `--quiet`: only `BREACH <id> stage= owner= age=<h> over_sla=<h> kind=` lines plus the summary.
 - Output: `BREACH ... missing=[...] unexpected=[]` lines, `MOVE`, `PROBE-FAIL`, `MAIL` lines, then `tasks=N open=N breaches=N acted=N probe_failures=N`.
 - One reconcile at a time (flock on `<ledger>.reconcile.lock`); a second prints `reconcile already running` and exits 0.
 - Exit: 0 clean, 1 breaches or probe failures, 2 zero tasks / ledger unreadable / bad policy. Heartbeat written every run.
