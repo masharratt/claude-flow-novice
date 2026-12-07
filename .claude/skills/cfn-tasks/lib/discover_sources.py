@@ -14,9 +14,10 @@ import signal
 import subprocess
 
 from landprobe import ProbeFailure, reflog_age
-from ledger import NAME_RE, Refused, git, iso, parse_time, validate_name
+from ledger import NAME_RE, STAGES, TERMINAL, Refused, git, iso, parse_time, validate_name
 
 KINDS = ("file-glob", "tsv", "json", "git-branches")
+ID_FROM = ("filename", "path", "match")
 SET_FIELDS = ("title", "owner", "group", "plan_start", "plan_end", "estimate", "notes")
 TEMPLATE_RE = re.compile(r"\{(\w+)\}")
 ANY_LINE_CAP = 200  # match.line "any" reads at most this many lines of a file
@@ -30,35 +31,79 @@ class RowError(Exception):
     """One row could not be built (counted in errors)."""
 
 
+def _valid_name_str(value):
+    return isinstance(value, str) and bool(NAME_RE.fullmatch(value)) and not value.startswith("-")
+
+
 def validate(source, seen):
     """Config problems of one source entry, as 'name.key' strings (empty = valid)."""
     if not isinstance(source, dict):
         return ["<not an object>"]
     name = source.get("name")
-    if not isinstance(name, str) or not NAME_RE.fullmatch(name) or name in seen:
+    if not _valid_name_str(name) or name in seen:
         return [f"name={name!r} (missing, invalid or duplicate)"]
     bad = []
-    if source.get("kind") not in KINDS:
-        bad.append(f"{name}.kind={source.get('kind')!r} allowed=[{', '.join(KINDS)}]")
-    need = {"file-glob": "glob", "tsv": "path", "json": "path", "git-branches": "patterns"}.get(source.get("kind"))
-    if need and not source.get(need):
+    kind = source.get("kind")
+    if kind not in KINDS:
+        bad.append(f"{name}.kind={kind!r} allowed=[{', '.join(KINDS)}]")
+    need = {"file-glob": "glob", "tsv": "path", "json": "path", "git-branches": "patterns"}.get(kind)
+    if need == "patterns":
+        pats = source.get("patterns")
+        if not (isinstance(pats, list) and pats and all(isinstance(p, str) and p for p in pats)):
+            bad.append(f"{name}.patterns must be a non-empty list of strings")
+    elif need and not (isinstance(source.get(need), str) and source.get(need)):
         bad.append(f"{name}.{need} missing")
-    for key in (source.get("set") or {}):
-        if key != "stage" and not key.startswith("refs.") and key not in SET_FIELDS:
-            bad.append(f"{name}.set.{key} allowed=[stage, refs.<k>, {', '.join(SET_FIELDS)}]")
-    line = (source.get("match") or {}).get("line", 1) if isinstance(source.get("match"), dict) else 1
-    if line != "any" and not (isinstance(line, int) and not isinstance(line, bool) and line >= 1):
-        bad.append(f"{name}.match.line={line!r} allowed=[int >= 1, \"any\"]")
-    if source.get("kind") == "git-branches" and (source.get("set") or {}).get("stage") not in (None, "building"):
-        bad.append(f"{name}.set.stage branch rows only create at building (existing tasks: refs only)")
-    for where, spec in (("match", source.get("match")), ("id", source.get("id"))):
-        if isinstance(spec, dict) and spec.get("regex"):
-            try:
-                re.compile(spec["regex"])
-            except re.error as exc:
-                bad.append(f"{name}.{where}.regex ({exc})")
-    if source.get("kind") == "git-branches" and not NAME_RE.fullmatch(str(source.get("remote", "origin"))):
-        bad.append(f"{name}.remote invalid")
+    set_spec = source.get("set")
+    if set_spec is not None and not isinstance(set_spec, dict):
+        bad.append(f"{name}.set must be an object")
+    elif isinstance(set_spec, dict):
+        for key, val in set_spec.items():
+            if key == "stage":
+                ok_stage = val is None or isinstance(val, str) or (
+                    isinstance(val, dict) and all(isinstance(v, str) for v in val.values()))
+                if not ok_stage:
+                    bad.append(f"{name}.set.stage must be a string or map of strings")
+            elif key.startswith("refs."):
+                rk = key[len("refs."):]
+                if not _valid_name_str(rk):
+                    bad.append(f"{name}.set.{key} invalid ref key")
+                if not isinstance(val, str):
+                    bad.append(f"{name}.set.{key} must be a string template")
+            elif key in SET_FIELDS:
+                if isinstance(val, bool) or not isinstance(val, (str, int, float)):
+                    bad.append(f"{name}.set.{key} must be a string or number")
+            else:
+                bad.append(f"{name}.set.{key} allowed=[stage, refs.<k>, {', '.join(SET_FIELDS)}]")
+        if kind == "git-branches" and set_spec.get("stage") not in (None, "building"):
+            bad.append(f"{name}.set.stage branch rows only create at building (existing tasks: refs only)")
+    match_spec = source.get("match")
+    if match_spec is not None and not isinstance(match_spec, dict):
+        bad.append(f"{name}.match must be an object")
+    elif isinstance(match_spec, dict):
+        line = match_spec.get("line", 1)
+        if line != "any" and not (isinstance(line, int) and not isinstance(line, bool) and line >= 1):
+            bad.append(f"{name}.match.line={line!r} allowed=[int >= 1, \"any\"]")
+    id_spec = source.get("id")
+    if id_spec is not None and not isinstance(id_spec, dict):
+        bad.append(f"{name}.id must be an object")
+    elif isinstance(id_spec, dict) and id_spec.get("from") not in (None, *ID_FROM):
+        bad.append(f"{name}.id.from={id_spec.get('from')!r} allowed=[{', '.join(ID_FROM)}]")
+    where_spec = source.get("where")
+    if where_spec is not None and not isinstance(where_spec, dict):
+        bad.append(f"{name}.where must be an object")
+    for where, spec in (("match", match_spec), ("id", id_spec)):
+        if isinstance(spec, dict) and "regex" in spec and spec["regex"] is not None:
+            if not isinstance(spec["regex"], str):
+                bad.append(f"{name}.{where}.regex must be a string")
+            else:
+                try:
+                    re.compile(spec["regex"])
+                except re.error as exc:
+                    bad.append(f"{name}.{where}.regex ({exc})")
+    if kind == "git-branches":
+        remote = source.get("remote") if source.get("remote") is not None else "origin"
+        if not _valid_name_str(remote):
+            bad.append(f"{name}.remote invalid")
     return bad
 
 
@@ -73,7 +118,8 @@ def _stage(spec, values, key):
     if isinstance(spec, str):
         return fill(spec, values)
     if key:
-        return spec.get(str(values.get(key)))
+        val = values.get(key)
+        return spec.get(str(val)) if val is not None else None
     hits = {spec[str(v)] for v in values.values() if str(v) in spec}
     if len(hits) > 1:
         raise RowError(f"stage map is ambiguous unexpected=[{', '.join(sorted(hits))}] (set stage_key)")
@@ -87,13 +133,18 @@ def build(source, raw_id, values, since, evidence, defaults=None):
         if key == "stage":
             stage = _stage(spec, values, source.get("stage_key"))
             if stage:
+                if stage in TERMINAL:
+                    raise RowError(f"discover never moves to {stage} unexpected=[stage={stage}]")
+                if stage not in STAGES:
+                    raise RowError(f"unknown stage unexpected=[{stage}] allowed=[{', '.join(STAGES)}]")
                 item["stage"] = stage
         elif key.startswith("refs."):
-            item["refs"][key[len("refs."):]] = fill(spec, values)
+            item["refs"][key[len("refs."):]] = fill(str(spec), values)
         else:
             item[key] = fill(str(spec), values)
     for key, value in item["refs"].items():
         try:
+            validate_name("ref key", key)
             validate_name(f"ref {key}", value)
         except Refused as exc:
             raise RowError(str(exc)) from exc
@@ -119,7 +170,7 @@ def _id_from(spec, text, what):
     m = re.search(regex, text)
     if not m or not (m.groupdict().get("id") or "").strip():
         raise RowError(f"id regex did not match {what} unexpected=[{text}]")
-    return m.group("id"), m.groupdict()
+    return m.group("id").strip(), m.groupdict()
 
 
 def _safe(fn, rows, errors, label):
@@ -152,25 +203,25 @@ def _match_line(path, match):
 
 def read_file_glob(source, _repo):
     rows, errors = [], []
-    for path in sorted(glob.glob(os.path.expanduser(source["glob"]))):
+    for path in sorted(glob.glob(os.path.expanduser(source["glob"]), recursive=True)):
         if not os.path.isfile(path):
             continue
         try:
             got = _match_line(path, source.get("match"))
+            if got is None:
+                continue
+            mtime = int(os.path.getmtime(path))
         except OSError as exc:
             errors.append((path, f"unreadable: {exc}"))
             continue
-        if got is None:
-            continue
         groups, line = got
-        mtime = int(os.path.getmtime(path))
 
         def row(path=path, groups=groups, line=line, mtime=mtime):
             values = {"path": path, "name": os.path.basename(path), "mtime": iso(mtime), **groups}
             spec = source.get("id") or {}
             target = {"path": path, "match": None}.get(spec.get("from"), os.path.basename(path))
             if spec.get("from") == "match":
-                raw = groups.get(spec.get("group", "id"))
+                raw = (groups.get(spec.get("group", "id")) or "").strip()
                 if not raw:
                     raise RowError(f"match group missing=[{spec.get('group', 'id')}] in {path}")
             else:
@@ -188,25 +239,38 @@ def read_file_glob(source, _repo):
 
 
 # ------------------------------------------------------------------ tsv / json records
-def _records_rows(source, records, path):
+def _where_ok(rec, where):
+    for k, v in (where or {}).items():
+        if v is None:
+            if rec.get(k) is not None:
+                return False
+        elif rec.get(k) is None or str(rec.get(k)) != str(v):
+            return False
+    return True
+
+
+def _records_rows(source, records, path, mtime=None):
     rows, errors = [], []
-    mtime = int(os.path.getmtime(path))
+    if mtime is None:
+        mtime = int(os.path.getmtime(path))
     spec = source.get("id") or {}
     key = spec.get("column") or spec.get("field") or "id"
     for n, rec in records:
-        if any(str(rec.get(k)) != str(v) for k, v in (source.get("where") or {}).items()):
+        if not _where_ok(rec, source.get("where")):
             continue
 
         def row(n=n, rec=rec):
             values = {"path": path, "name": os.path.basename(path), "mtime": iso(mtime),
-                      **{k: v for k, v in rec.items() if isinstance(v, (str, int, float)) and k}}
+                      **{k: v for k, v in rec.items() if isinstance(v, (str, int, float)) and not isinstance(v, bool) and k}}
             text = str(rec.get(key) or "").strip()
             if not text:
                 raise RowError(f"row {n} has no id missing=[{key}]")
             got = _id_from(spec, text, f"row {n}")
             raw = got if isinstance(got, str) else got[0]
+            if not isinstance(got, str):
+                values.update({k: v for k, v in got[1].items() if v is not None})
             since_key = source.get("stage_since", "mtime")
-            since = mtime if since_key == "mtime" else _time(rec.get(since_key))
+            since = mtime if since_key == "mtime" else _time(rec.get(since_key) if since_key in rec else values.get(since_key))
             return build(source, raw, values, since, {"path": path, "line": n})
         _safe(row, rows, errors, f"{path}:{n}")
     return rows, errors
@@ -216,16 +280,18 @@ def read_tsv(source, _repo):
     path = os.path.expanduser(source["path"])
     try:
         with open(path, encoding="utf-8", errors="replace", newline="") as fh:
+            mtime = int(os.fstat(fh.fileno()).st_mtime)
             records = list(enumerate(csv.DictReader(fh, delimiter="\t"), 2))  # line 1 = header
-    except OSError as exc:
+    except (OSError, csv.Error) as exc:
         raise SourceError(f"unreadable: {path}: {exc}") from exc
-    return _records_rows(source, records, path)
+    return _records_rows(source, records, path, mtime)
 
 
 def read_json(source, _repo):
     path = os.path.expanduser(source["path"])
     try:
         with open(path, encoding="utf-8") as fh:
+            mtime = int(os.fstat(fh.fileno()).st_mtime)
             data = json.load(fh)
     except (OSError, ValueError) as exc:
         raise SourceError(f"unreadable: {path}: {exc}") from exc
@@ -237,7 +303,7 @@ def read_json(source, _repo):
         data = [{"_key": k, **v} for k, v in data.items() if isinstance(v, dict)]
     if not isinstance(data, list):
         raise SourceError(f"select is not a list or object unexpected=[{type(data).__name__}]")
-    return _records_rows(source, [(i, r) for i, r in enumerate(data) if isinstance(r, dict)], path)
+    return _records_rows(source, [(i, r) for i, r in enumerate(data) if isinstance(r, dict)], path, mtime)
 
 
 # ------------------------------------------------------------------ git-branches
@@ -251,7 +317,10 @@ def fetch_remote(repo, remote, timeout):
     try:
         _, err = proc.communicate(timeout=timeout)
     except subprocess.TimeoutExpired:
-        os.killpg(proc.pid, signal.SIGKILL)  # the whole group: transport helpers hold the pipe too
+        try:
+            os.killpg(proc.pid, signal.SIGKILL)  # the whole group: transport helpers hold the pipe too
+        except ProcessLookupError:
+            pass
         proc.communicate()
         return f"fetch {remote} timed out after {timeout}s (fetch_timeout_s)"
     if proc.returncode != 0:
@@ -260,13 +329,18 @@ def fetch_remote(repo, remote, timeout):
 
 
 def _refs(repo, source):
-    remote = str(source.get("remote", "origin"))
+    remote = str(source.get("remote") if source.get("remote") is not None else "origin")
     patterns = [f"refs/remotes/{remote}/{p}" for p in source["patterns"]]
-    proc = git(repo, "for-each-ref", "--format=%(refname)%09%(objectname)%09%(committerdate:unix)", *patterns,
-               check=False)
+    proc = git(repo, "for-each-ref", "--format=%(refname)%09%(objectname)%09%(committerdate:unix)%09%(symref)",
+               *patterns, check=False)
     if proc.returncode != 0:
         raise SourceError(f"for-each-ref failed: {' '.join(proc.stderr.split())}")
-    return remote, [line.split("\t") for line in sorted(proc.stdout.splitlines())]
+    out = []
+    for line in sorted(proc.stdout.splitlines()):
+        parts = line.split("\t")
+        if len(parts) == 4 and not parts[3]:  # skip symbolic refs such as refs/remotes/origin/HEAD
+            out.append((parts[0], parts[1], parts[2]))
+    return remote, out
 
 
 def ref_age(repo, source):
@@ -280,8 +354,8 @@ def ref_age(repo, source):
 
 def read_git_branches(source, repo, fetch_errors):
     """Rows from refs already present; fetching happens once per run before any transaction."""
-    remote = str(source.get("remote", "origin"))
-    if remote in fetch_errors:
+    remote = str(source.get("remote") if source.get("remote") is not None else "origin")
+    if source.get("fetch", True) and remote in fetch_errors:
         raise SourceError(fetch_errors[remote])
     remote, refs = _refs(repo, source)
     rows, errors = [], []
@@ -290,10 +364,16 @@ def read_git_branches(source, repo, fetch_errors):
         branch = ref[len(prefix):]
 
         def row(ref=ref, sha=sha, date=date, branch=branch):
-            values = {"branch": branch, "sha": sha, "date": iso(int(date)), "name": branch, "path": ref}
+            try:
+                ts = int(date)
+            except ValueError as exc:
+                raise RowError(f"non-commit ref or bad commit date unexpected=[{date}]") from exc
+            values = {"branch": branch, "sha": sha, "date": iso(ts), "name": branch, "path": ref}
             got = _id_from(source.get("id"), branch, ref)
             raw = got if isinstance(got, str) else got[0]
-            out = build(source, raw, values, int(date), {"ref": ref}, {"branch": branch, "tip": sha, "sha": sha})
+            if not isinstance(got, str):
+                values.update({k: v for k, v in got[1].items() if v is not None})
+            out = build(source, raw, values, ts, {"ref": ref}, {"branch": branch, "tip": sha, "sha": sha})
             out["branch_row"] = True
             return out
         _safe(row, rows, errors, ref)

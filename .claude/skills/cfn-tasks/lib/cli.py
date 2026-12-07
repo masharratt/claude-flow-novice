@@ -74,6 +74,7 @@ def _discover_first(conn, policy, repo, now, path, act):
 
 def cmd_discover(args, repo, policy, path, now, rule):
     """Dry by default (one rolled-back transaction; a missing ledger is read as an empty one)."""
+    discover.load_sources(policy, only=args.source)  # validate config/filter before creating a ledger
     if args.apply:
         conn = connect(path, create=True, rule=rule)
     elif os.path.exists(path):

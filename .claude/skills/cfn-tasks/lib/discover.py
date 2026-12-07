@@ -10,6 +10,7 @@ nothing. A row carrying a sha the task had before (not the current one) is stale
 PASS and FAIL for one id on one sha in one run are held ("verdict conflict").
 Every applied row also writes a "discover" event (actor discover:<source>) carrying the evidence.
 """
+import glob
 import json
 import os
 
@@ -27,7 +28,9 @@ LABELS = {"add": "ADD", "update": "UPDATE", "held": "HELD", "unchanged": "UNCHAN
 
 
 def load_sources(policy, only=None):
-    sources = policy.get("discover") or []
+    sources = policy.get("discover")
+    if sources is None:
+        sources = []
     if not isinstance(sources, list):
         raise LedgerError("policy invalid: discover unexpected=[not a list]")
     bad, seen = [], set()
@@ -61,7 +64,7 @@ def _load_state(ledger_path):
 
 def _save_state(ledger_path, state):
     path = _state_path(ledger_path)
-    tmp = f"{path}.tmp"
+    tmp = f"{path}.tmp{os.getpid()}"
     with open(tmp, "w", encoding="utf-8") as fh:
         json.dump(state, fh, indent=2, sort_keys=True)
     os.replace(tmp, path)
@@ -233,15 +236,23 @@ def _resolved(source, repo):
     for key in ("glob", "path"):
         if out.get(key):
             value = os.path.expanduser(str(out[key]))
-            out[key] = value if os.path.isabs(value) else os.path.join(repo, value)
+            if not os.path.isabs(value):
+                base = glob.escape(repo) if key == "glob" else repo
+                value = os.path.join(base, value)
+            out[key] = value
     return out
 
 
 def _dead(policy, source, state, now, rows, errors, counts, lines):
     """Dead alarm: once per drop to zero, reported on at most dead_report_runs runs, then cleared."""
     name = source["name"]
-    entry = state.get(name) or {}
-    previous, runs = int(entry.get("rows") or 0), int(entry.get("dead_runs") or 0)
+    entry = state.get(name)
+    if not isinstance(entry, dict):
+        entry = {}
+    try:
+        previous, runs = int(entry.get("rows") or 0), int(entry.get("dead_runs") or 0)
+    except (TypeError, ValueError):
+        previous, runs = 0, 0
     if rows:
         state[name] = {"rows": len(rows), "dead_runs": 0, "at": iso(now)}
     elif not errors and previous > 0 and not source.get("allow_empty"):
@@ -295,7 +306,8 @@ def run(conn, policy, repo, now, ledger_path, apply, only=None):
     branch_sources = [s for s in sources if s["kind"] == "git-branches"]
     if apply:  # every fetch happens before any transaction opens
         timeout = int(policy.get("fetch_timeout_s") or 60)
-        for remote in sorted({str(s.get("remote", "origin")) for s in branch_sources if s.get("fetch", True)}):
+        for remote in sorted({str(s.get("remote") if s.get("remote") is not None else "origin")
+                              for s in branch_sources if s.get("fetch", True)}):
             err = fetch_remote(repo, remote, timeout)
             if err:
                 fetch_errors[remote] = err
@@ -310,7 +322,7 @@ def run(conn, policy, repo, now, ledger_path, apply, only=None):
             with acting(f"discover:{source['name']}"):
                 _source(conn, policy, repo, now, source, state, fetch_errors, counts, lines)
     finally:
-        if not apply:
+        if not apply and conn.in_transaction:
             conn.execute("ROLLBACK")
     if apply:
         _save_state(ledger_path, state)

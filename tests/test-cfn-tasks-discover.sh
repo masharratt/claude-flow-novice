@@ -549,6 +549,91 @@ test_d12_short_full_sha_and_ancestor() {
     eq "$anc_new" "$(ref_of ZZ-S5 sha)" "D12 newer sha kept over older ancestor"
 }
 
+# ---------------------------------------------------------------- D13
+test_d13_odd_inputs_and_config_validation() {
+    log_step "D13 GIVEN landed row alongside building row on the same sha"
+    fresh_env d13
+    review zz-t REVIEW_ZZ-T_OPUS.md "LAND $SHA_A" 200
+    review zz-t REVIEW_ZZ-T_SONNET.md "FAIL $SHA_A" 100
+    policy '[{"name":"rev","kind":"file-glob","glob":"'"$T"'/trials/*/REVIEW_*.md","match":{"line":1,"regex":"^(?P<verdict>LAND|FAIL) (?P<sha>[0-9a-f]{40})$"},"id":{"from":"filename","regex":"REVIEW_(?P<id>.+?)_(OPUS|SONNET)\\.md$"},"set":{"stage":{"LAND":"landed","FAIL":"building"},"refs.sha":"{sha}"},"stage_since":"mtime"}]'
+    at 1000; ct discover --apply
+    eq 1 "$RC" "D13 landed + building exits 1"
+    has "$OUT" "errors=1" "D13 landed row rejected as row error"
+    eq 0 "$(sql "SELECT count(*) FROM held_imports WHERE import_id LIKE 'ZZ-T%'")" "D13 landed row never held into held_imports"
+    eq building "$(stage_of ZZ-T)" "D13 valid building row still applied"
+
+    log_step "D13 GIVEN unknown stage hitting a blocked task"
+    ct add ZZ-BLK --title blk
+    ct block ZZ-BLK --by ZZ-T --reason "wait" --until "$((T0 + 9000))"
+    printf 'task\tstage\nZZ-BLK\tbogus\n' > "$T/bogus.tsv"
+    policy '[{"name":"b","kind":"tsv","path":"'"$T"'/bogus.tsv","id":{"column":"task"},"set":{"stage":"{stage}"},"stage_since":"mtime"}]'
+    at 1500; ct discover --apply
+    eq 1 "$RC" "D13 unknown stage on blocked task exits 1"
+    has "$OUT" "errors=1" "D13 unknown stage on blocked task is a row error"
+    eq blocked "$(stage_of ZZ-BLK)" "D13 blocked task stays blocked"
+
+    log_step "D13 GIVEN oversized TSV (csv.Error), NUL byte TSV, and missing/empty JSON sources"
+    python3 -c 'import sys; open(sys.argv[1], "w").write("task\tnote\nZZ-BIG\t" + "x"*200000 + "\n")' "$T/big.tsv"
+    policy '[{"name":"big","kind":"tsv","path":"'"$T"'/big.tsv","id":{"column":"task"},"set":{"notes":"{note}"},"stage_since":"mtime"}]'
+    ct discover
+    eq 1 "$RC" "D13 oversized TSV (csv.Error) exits 1 cleanly"
+    has "$OUT" "ERROR - source=big" "D13 csv.Error reported as SourceError"
+    hasnt "$OUT" "Traceback" "D13 no traceback on csv.Error"
+
+    printf 'task\tlane\nZZ-NUL\tbad\0val\n' > "$T/nul.tsv"
+    policy '[{"name":"nul","kind":"tsv","path":"'"$T"'/nul.tsv","id":{"column":"task"},"set":{"refs.lane":"{lane}"},"stage_since":"mtime"}]'
+    ct discover
+    eq 1 "$RC" "D13 NUL byte in TSV exits 1 cleanly"
+    has "$OUT" "errors=1" "D13 NUL byte in TSV counted as error"
+    hasnt "$OUT" "Traceback" "D13 no traceback on NUL TSV"
+
+    : > "$T/empty.json"
+    policy '[{"name":"miss","kind":"tsv","path":"'"$T"'/missing.tsv","id":{"column":"task"}},{"name":"emptyj","kind":"json","path":"'"$T"'/empty.json","id":{"field":"id"}}]'
+    ct discover
+    eq 1 "$RC" "D13 missing TSV and empty JSON exit 1"
+    has "$OUT" "errors=2" "D13 both unreadable sources counted"
+    hasnt "$OUT" "Traceback" "D13 no traceback on missing/empty files"
+
+    log_step "D13 GIVEN git-branches with symref HEAD, non-commit ref, and non-utf8 branch"
+    local blob
+    blob=$(printf 'raw' | git -C "$T/work" hash-object -w --stdin)
+    git -C "$T/work" update-ref refs/remotes/origin/fleet/zz-blob "$blob"
+    git -C "$T/work" symbolic-ref refs/remotes/origin/HEAD refs/remotes/origin/main
+    local good_sha
+    good_sha=$(git -C "$T/work" rev-parse main)
+    git -C "$T/work" update-ref "refs/remotes/origin/fleet/zz-bad$(printf '\377')" "$good_sha"
+    policy '[{"name":"br","kind":"git-branches","remote":"origin","fetch":false,"patterns":["*","fleet/*"]}]'
+    at 2000; ct discover --apply
+    eq 1 "$RC" "D13 odd git refs exit 1 (row errors, no crash)"
+    hasnt "$OUT" "Traceback" "D13 no traceback on non-commit or non-utf8 git refs"
+    eq "" "$(stage_of HEAD)" "D13 symbolic ref origin/HEAD is skipped"
+    eq building "$(stage_of main)" "D13 valid branch still created"
+
+    log_step "D13 GIVEN malformed discover source configs and unknown --source on missing ledger"
+    local cfg
+    for cfg in \
+        '[{"name":"p","kind":"git-branches","patterns":"fleet/*"}]' \
+        '[{"name":"s","kind":"tsv","path":"'"$T"'/nul.tsv","set":["stage"]}]' \
+        '[{"name":"st","kind":"tsv","path":"'"$T"'/nul.tsv","set":{"stage":123}}]' \
+        '[{"name":"rf","kind":"tsv","path":"'"$T"'/nul.tsv","set":{"refs.k":5}}]' \
+        '[{"name":"fr","kind":"file-glob","glob":"'"$T"'/*.md","id":{"from":"bogus"}}]' \
+        '[{"name":"rx","kind":"file-glob","glob":"'"$T"'/*.md","id":{"regex":123}}]' \
+        '[{"name":"rm","kind":"git-branches","remote":"-bad","patterns":["fleet/*"]}]'; do
+        policy "$cfg"
+        ct discover
+        eq 2 "$RC" "D13 malformed config exits 2: $cfg"
+        has "$OUT" "policy invalid" "D13 malformed config reports policy invalid: $cfg"
+        hasnt "$OUT" "Traceback" "D13 no traceback on malformed config: $cfg"
+    done
+
+    export CFN_TASKS_DB="$T/never-created.db"
+    policy '[{"name":"ok","kind":"tsv","path":"'"$T"'/bogus.tsv","id":{"column":"task"}}]'
+    ct discover --apply --source nosuch
+    eq 2 "$RC" "D13 apply with unknown --source exits 2"
+    local db_state=absent; if [ -f "$T/never-created.db" ]; then db_state=present; fi
+    eq absent "$db_state" "D13 apply with unknown --source does not create an empty ledger"
+}
+
 test_d1_file_glob_dry_then_apply
 test_d2_stage_rules
 test_d3_tsv_aliases_alias_only
@@ -561,4 +646,5 @@ test_d9_conflicting_verdicts
 test_d10_validation
 test_d11_latest_per_id_and_conflict_collision
 test_d12_short_full_sha_and_ancestor
+test_d13_odd_inputs_and_config_validation
 print_test_summary

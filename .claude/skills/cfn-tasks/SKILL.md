@@ -117,4 +117,4 @@ Command protocol: stdin JSON task list, stdout `{task_id: {facts}}`; only `"land
 Watch tasks, L2 reassignment, action executor, handoff, digest, Gantt rendering (only `export --format gantt` rows), tmux/activity probes, rework detection.
 
 ## Tests
-`tests/test-cfn-tasks.sh` (AC1-AC10, batch B1: G1-G13, block/park, Gantt); `tests/test-cfn-tasks-discover.sh` (B2a discover: D1-D10).
+`tests/test-cfn-tasks.sh` (AC1-AC10, batch B1: G1-G13, block/park, Gantt); `tests/test-cfn-tasks-discover.sh` (B2a discover: D1-D13).
