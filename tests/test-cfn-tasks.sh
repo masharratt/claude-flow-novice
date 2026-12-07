@@ -13,8 +13,8 @@ PROJECT_ROOT=$(git rev-parse --show-toplevel)
 source "$PROJECT_ROOT/tests/test-utils.sh"
 
 CLI="$PROJECT_ROOT/.claude/skills/cfn-tasks/cli/cfn-tasks"
-BASE_TMP=$(mktemp -d "${TMPDIR:-/tmp}/cfn-tasks-test-XXXXXX")
-cleanup() { cfn_safe_rm_tmp "$BASE_TMP" >/dev/null 2>&1 || rm -rf "$BASE_TMP"; }
+BASE_TMP=$(mktemp -d "${TMPDIR:-/tmp}/cfn-tasks-test-XXXXXX") || exit 1
+cleanup() { cfn_safe_rm_tmp "$BASE_TMP" >/dev/null 2>&1 || true; }
 trap cleanup EXIT
 
 # Temp repos must not run the developer's global hooks or config.
