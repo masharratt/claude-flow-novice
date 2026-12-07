@@ -276,8 +276,14 @@ def quiet_line(breach, now):
     age = (now - parse_time(t["stage_since"])) / 3600
     deadline = parse_time(t["deadline_at"])
     over = f"{(now - deadline) / 3600:.1f}h" if deadline else "-"
+    if t["stage"] == "blocked":
+        blocker = f"blocked_by=[{', '.join(t['deps'])}]"
+    else:
+        blocker = f"waiting_on={t['owner'] or t['fallback'] or '-'}"
+    if t["reason"]:
+        blocker += f" reason={shlex.quote(t['reason'])}"
     return (f"BREACH {t['id']} stage={t['stage']} owner={t['owner'] or '-'} age={age:.1f}h "
-            f"over_sla={over} kind={breach['kind']}")
+            f"over_sla={over} kind={breach['kind']} {blocker}")
 
 
 def reconcile(conn, policy, repo, now, act, quiet=False):

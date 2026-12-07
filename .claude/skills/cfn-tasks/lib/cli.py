@@ -13,7 +13,7 @@ import ops
 import probes
 import reconcile as rec
 from landprobe import ProbeFailure
-from ledger import LedgerError, Refused, connect, db_path, now_epoch, parse_time, repo_dir
+from ledger import LedgerError, Refused, connect, now_epoch, parse_time, repo_dir, resolve_ledger
 from policy import load as load_policy, policy_path
 
 
@@ -86,7 +86,7 @@ def build_parser():
     return p
 
 
-def cmd_reconcile(args, repo, policy, path, now):
+def cmd_reconcile(args, repo, policy, path, now, rule):
     hb = os.environ.get("CFN_TASKS_HEARTBEAT") or policy.get("heartbeat_file") or \
         os.path.join(os.path.dirname(os.path.abspath(path)), "reconcile.heartbeat")
     empty = {"tasks": 0, "open": 0, "breaches": 0, "acted": 0, "probe_failures": 0}
@@ -100,7 +100,7 @@ def cmd_reconcile(args, repo, policy, path, now):
             print("reconcile already running")
             return 0
     try:
-        conn = connect(path, create=False)
+        conn = connect(path, create=False, rule=rule)
         lines, summary, code = rec.reconcile(conn, policy, repo, now, args.act, quiet=args.quiet)
     except LedgerError as exc:
         lines, summary, code = [f"LEDGER {exc}"], empty, 2
@@ -127,20 +127,20 @@ def _one_line(exc):
 def run(argv):
     args = build_parser().parse_args(argv)
     repo = repo_dir()
-    path = db_path(repo)
     now = now_epoch()
     policy = load_policy(repo)
+    path, rule = resolve_ledger(repo, policy, policy_path(repo))
     if args.cmd == "where":
-        print(json.dumps({"ledger": path, "policy": policy_path(repo), "repo": repo}, indent=2))
+        print(json.dumps({"ledger": path, "ledger_rule": rule, "policy": policy_path(repo), "repo": repo}, indent=2))
         return 0
     if args.cmd == "reconcile":
-        return cmd_reconcile(args, repo, policy, path, now)
+        return cmd_reconcile(args, repo, policy, path, now, rule)
     if args.cmd == "probe":
         tasks = json.load(sys.stdin)
         print(json.dumps(probes.run(args.name, repo, policy, tasks), indent=2))
         return 0
     writer = args.cmd in ("add", "move", "assign", "note", "snooze", "import")
-    conn = connect(path, create=writer)
+    conn = connect(path, create=writer, rule=rule)
     if args.cmd == "add":
         refs = {k: v for k, v in (("sha", args.sha), ("branch", args.branch)) if v}
         ops.add(conn, policy, repo, now, task_id=args.id, title=args.title, stage=args.stage, owner=args.owner,

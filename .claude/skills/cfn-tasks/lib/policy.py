@@ -3,7 +3,7 @@ import json
 import os
 
 from landprobe import NAME as LAND_PROBE
-from ledger import STAGES, LedgerError
+from ledger import STAGES, LedgerError, main_root
 
 BUILTIN_PROBES = (LAND_PROBE,)
 
@@ -21,7 +21,7 @@ def _merge(base, override):
 
 
 def policy_path(repo):
-    return os.environ.get("CFN_TASKS_POLICY") or os.path.join(repo, ".cfn-tasks", "policy.json")
+    return os.environ.get("CFN_TASKS_POLICY") or os.path.join(main_root(repo), ".cfn-tasks", "policy.json")
 
 
 def load(repo):

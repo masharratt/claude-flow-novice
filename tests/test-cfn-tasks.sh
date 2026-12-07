@@ -523,6 +523,55 @@ test_trial_feedback() {
     hasnt "$OUT" "MAIL dry" "T3 unchanged dry group not reprinted next run"
 }
 
+# ---------------------------------------------------------------- MDTWII bug: one ledger path resolver
+test_ledger_resolver() {
+    log_step "PATH GIVEN no CFN_TASKS_DB and a repo policy with a ledger key"
+    fresh_env resolver
+    mkdir -p "$T/work/.cfn-tasks" "$T/fakehome"
+    printf '{"ledger": "~/cache/tasks/ledger.db", "main_ref": {"remote": ""}}\n' > "$T/work/.cfn-tasks/policy.json"
+    git -C "$T/work" worktree add -q "$T/wt" -b wt-branch
+    run_in() { local dir=$1; shift; OUT=$(cd "$dir" && env -u CFN_TASKS_DB -u CFN_TASKS_REPO -u CFN_TASKS_POLICY HOME="$T/fakehome" XDG_STATE_HOME="$T/xdg" "$CLI" "$@" 2>&1) && RC=0 || RC=$?; }
+    at 0
+    run_in "$T/work" add ZZ-PATH1 --title path --stage passed
+    eq 0 "$RC" "PATH add via policy ledger key"
+    if [ -f "$T/fakehome/cache/tasks/ledger.db" ]; then eq yes yes "PATH policy ledger (~ expanded) used"; else eq created missing "PATH policy ledger (~ expanded) used"; fi
+    run_in "$T/wt" show ZZ-PATH1
+    eq 0 "$RC" "PATH show from a linked worktree finds the same ledger"
+    has "$OUT" '"id": "ZZ-PATH1"' "PATH worktree show returns the task"
+    run_in "$T/wt" list
+    eq 0 "$RC" "PATH list from the worktree uses the same resolver"
+    at $((3 * DAY)); run_in "$T/wt" reconcile --quiet
+    has "$OUT" "BREACH ZZ-PATH1" "PATH reconcile from the worktree uses the same resolver"
+    run_in "$T/wt" where
+    has "$OUT" "policy" "PATH where names the rule"
+    log_step "PATH CFN_TASKS_DB beats the policy key; not-found names the rule"
+    OUT=$(cd "$T/work" && env -u CFN_TASKS_REPO -u CFN_TASKS_POLICY CFN_TASKS_DB="$T/nowhere/ledger.db" HOME="$T/fakehome" "$CLI" list 2>&1) && RC=0 || RC=$?
+    eq 2 "$RC" "PATH missing env ledger exits 2"
+    has "$OUT" "chosen by CFN_TASKS_DB" "PATH not-found names CFN_TASKS_DB"
+    rm "$T/work/.cfn-tasks/policy.json"
+    run_in "$T/work" show ZZ-PATH1
+    eq 2 "$RC" "PATH no policy key falls back to XDG (absent here)"
+    has "$OUT" "chosen by XDG default" "PATH not-found names the XDG rule"
+    has "$OUT" "$T/xdg/cfn-tasks/" "PATH XDG path printed"
+    printf '{"ledger": "%s/other.db"}\n' "$T" > "$T/work/.cfn-tasks/policy.json"
+    run_in "$T/work" show ZZ-PATH1
+    has "$OUT" "chosen by policy" "PATH not-found names the policy rule"
+
+    log_step "QUIET breach lines name the blocker"
+    fresh_env blockers
+    write_policy '{"main_ref":{"remote":""}}'
+    at 0
+    ct add ZZ-DEP1 --title dep
+    ct add ZZ-BL1 --title blocked
+    ct move ZZ-BL1 blocked --reason "waits on save format" --until $((T0 + DAY)) --blocked-by ZZ-DEP1
+    ct add ZZ-WT1 --title waiting --stage passed
+    at $((3 * DAY)); ct reconcile --quiet
+    has "$OUT" "BREACH ZZ-BL1" "QUIET blocked task breaches past until"
+    has "$(grep '^BREACH ZZ-BL1' <<<"$OUT")" "blocked_by=[ZZ-DEP1]" "QUIET blocked line names blocked_by ids"
+    has "$(grep '^BREACH ZZ-BL1' <<<"$OUT")" "reason='waits on save format'" "QUIET blocked line carries the reason"
+    has "$(grep '^BREACH ZZ-WT1' <<<"$OUT")" "waiting_on=landing" "QUIET unblocked line names the waiting-on party"
+}
+
 # ---------------------------------------------------------------- AC10
 writer() {
     local p=$1 i
@@ -555,6 +604,7 @@ test_ac10_concurrent_writers() {
 
 test_review_fixes
 test_trial_feedback
+test_ledger_resolver
 test_ac1_replay_audit_items
 test_ac2_reply_never_moves
 test_ac3_landed_requires_probe

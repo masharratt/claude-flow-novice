@@ -19,8 +19,8 @@ triggers: [dropped-task, passed-not-landed, task-ledger]
 One record per task, closed on proof. Spec: `docs/FEATURE_cfn-tasks.md` (Phase A, cut).
 
 ## Inputs
-- `CFN_TASKS_DB`: ledger path. Default `${XDG_STATE_HOME:-~/.local/state}/cfn-tasks/<slug>/ledger.db`, slug from `git rev-parse --git-common-dir` (all worktrees share it). Never on a network FS.
-- `CFN_TASKS_POLICY`: policy file. Default `<repo>/.cfn-tasks/policy.json`, merged over `templates/policy.json`.
+- Ledger path, one resolver for every command: `CFN_TASKS_DB` > policy `"ledger"` key (`~` expanded; relative = from the main worktree root) > `${XDG_STATE_HOME:-~/.local/state}/cfn-tasks/<slug>/ledger.db`, slug from `git rev-parse --git-common-dir`. "ledger not found" names the rule that chose the path; `"$CT" where` prints path and rule. Never on a network FS.
+- `CFN_TASKS_POLICY`: policy file. Default `<main worktree root>/.cfn-tasks/policy.json` (from the git common dir, so linked worktrees agree), merged over `templates/policy.json`.
 - `CFN_TASKS_REPO`: repo for git probes (default: cwd toplevel).
 - `CFN_TASKS_MAIL_CMD`: mail command prefix; args `--kind ask -- <addr> <text>` are appended. Default `$HOME/.claude/skills/cfn-mailbox/mailbox.sh send`. Used only with `reconcile --act` and `mail.enabled: true`; otherwise mail is printed (`MAIL dry ...`).
 - `CFN_TASKS_HEARTBEAT`: reconciler heartbeat file (default: next to the ledger, or `heartbeat_file` in policy).
@@ -58,7 +58,7 @@ Each seeded record needs `stage_since` (ISO or epoch) or `stage_since_from: {"fi
 3. Breaches: deadline/next_check passed, no owner on an SLA stage, blocked without until/blocked_by, blocked on a landed dep, snooze cap hit.
 4. Ladder, deduped per task+stage+kind|owner|deadline: L1 mail owner once; L2 mail fallback after `ladder.l2_after_minutes`. Mail is grouped: one per recipient per tick, only when it has an undelivered breach.
 - Mail and dry mail blocks list one group per recipient with the move/snooze hint once per group. With `--act` and mail off, a dry group is printed once and again only when its set changes.
-- `--quiet`: only `BREACH <id> stage= owner= age=<h> over_sla=<h> kind=` lines plus the summary.
+- `--quiet`: only `BREACH <id> stage= owner= age=<h> over_sla=<h> kind= <blocker>` lines plus the summary. Blocker: `blocked_by=[ids]` for blocked tasks, else `waiting_on=<owner role>`; `reason=...` when set.
 - Output: `BREACH ... missing=[...] unexpected=[]` lines, `MOVE`, `PROBE-FAIL`, `MAIL` lines, then `tasks=N open=N breaches=N acted=N probe_failures=N`.
 - One reconcile at a time (flock on `<ledger>.reconcile.lock`); a second prints `reconcile already running` and exits 0.
 - Exit: 0 clean, 1 breaches or probe failures, 2 zero tasks / ledger unreadable / bad policy. Heartbeat written every run.

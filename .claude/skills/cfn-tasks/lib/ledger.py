@@ -101,19 +101,39 @@ def project_slug(repo):
     return f"{base or 'project'}-{hashlib.sha1(common.encode()).hexdigest()[:8]}"
 
 
-def db_path(repo):
+def main_root(repo):
+    """The main worktree's root (from git-common-dir), so every linked worktree agrees."""
+    proc = git(repo, "rev-parse", "--path-format=absolute", "--git-common-dir", check=False)
+    if proc.returncode != 0:
+        return os.path.abspath(repo)
+    common = proc.stdout.strip()
+    return os.path.dirname(common) if os.path.basename(common) == ".git" else common
+
+
+def resolve_ledger(repo, policy, policy_file):
+    """The one ledger path resolver: CFN_TASKS_DB > policy "ledger" key > XDG default.
+
+    Returns (path, rule) so a "ledger not found" can say which rule chose the path.
+    """
     explicit = os.environ.get("CFN_TASKS_DB")
     if explicit:
-        return explicit
+        return os.path.expanduser(explicit), "CFN_TASKS_DB"
+    configured = policy.get("ledger")
+    if configured:
+        path = os.path.expanduser(str(configured))
+        if not os.path.isabs(path):
+            path = os.path.join(main_root(repo), path)
+        return path, f"policy {policy_file} \"ledger\" key"
     state = os.environ.get("XDG_STATE_HOME") or os.path.join(os.path.expanduser("~"), ".local", "state")
-    return os.path.join(state, "cfn-tasks", project_slug(repo), "ledger.db")
+    return (os.path.join(state, "cfn-tasks", project_slug(repo), "ledger.db"),
+            "XDG default (no CFN_TASKS_DB, no policy \"ledger\" key)")
 
 
 # ------------------------------------------------------------------ connection
-def connect(path, create):
+def connect(path, create, rule="caller"):
     """Open the ledger. create=False refuses a missing file (readers never create)."""
     if not create and not os.path.exists(path):
-        raise LedgerError(f"ledger not found: {path}")
+        raise LedgerError(f"ledger not found: {path} (chosen by {rule})")
     if create:
         os.makedirs(os.path.dirname(os.path.abspath(path)), exist_ok=True)
     try:
