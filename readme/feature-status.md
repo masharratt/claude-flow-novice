@@ -586,7 +586,7 @@ Fleet task state was split across plans, start and end logs, mail and session co
 
 Reviewed: 2026-12-07
 
-- `.claude/skills/cfn-tasks/lib/ledger.py:16`: STAGES is the closed stage vocabulary; TERMINAL is landed and dropped.
+- `.claude/skills/cfn-tasks/lib/ledger.py:16`: STAGES is the closed stage vocabulary; TERMINAL is landed and dropped. (source changed; review needed)
 - `.claude/skills/cfn-tasks/lib/ops.py:92`: move validates the stage, refuses terminal tasks, requires reasons for drop, blocked and parked, and runs the land probe before landed. (source changed; review needed)
 - `.claude/skills/cfn-tasks/lib/landprobe.py:70`: The land probe checks patch equivalence against a freshly fetched main ref.
 - `.claude/skills/cfn-tasks/lib/reconcile.py:210`: The reconciler auto-moves passed or landing tasks to landed on probe proof, re-reading the stage inside the transaction. (source changed; review needed)
