@@ -26,22 +26,28 @@ def held_list(conn):
         "SELECT import_id, reason, source, first_at, last_at FROM held_imports WHERE state='held' ORDER BY import_id")]
 
 
+def _record_id(row):
+    """The id the held record carries (a held key may be <id>:dup<n>)."""
+    item = json.loads(row["payload"])
+    return item, str(item.get("id") or row["import_id"]).strip()
+
+
 def held_bind(conn, now, held_id, task_raw):
-    validate_name("alias", held_id)
     with write_tx(conn):
-        _row(conn, held_id)
+        _, alias = _record_id(_row(conn, held_id))
+        validate_name("alias", alias)
         task = get_task(conn, task_raw)
-        bind_alias(conn, held_id, task["id"])
+        bind_alias(conn, alias, task["id"])
         _resolve(conn, held_id, "bound", task["id"])
-        add_event(conn, task["id"], now, field="alias", new=held_id, note="held bind")
+        add_event(conn, task["id"], now, field="alias", new=alias, note=f"held bind {held_id}")
     return task["id"]
 
 
-def held_create(conn, policy, repo, now, held_id):
-    row = _row(conn, held_id)
-    item = json.loads(row["payload"])
-    since, warning = evidence_time(item, now, True, None)
-    task_id = create_from_item(conn, policy, repo, now, held_id, item, since)
+def held_create(conn, policy, repo, now, held_id, since_now=False):
+    """Create the task the held record describes. Same evidence-time rule as import --seed."""
+    item, raw = _record_id(_row(conn, held_id))
+    since, warning = evidence_time(item, now, since_now, None)
+    task_id = create_from_item(conn, policy, repo, now, raw, item, since)
     with write_tx(conn):
         _resolve(conn, held_id, "created", task_id)
     return task_id, warning

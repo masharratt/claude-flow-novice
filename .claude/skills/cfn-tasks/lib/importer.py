@@ -13,8 +13,8 @@ import landprobe
 from landprobe import ProbeFailure
 from ledger import TERMINAL, Refused, add_event, bind_alias, get_task, iso, normalise, parse_time, resolve, \
     task_dict, validate_name, write_tx
-from ops import add, assign, check_blockers, move, reblock
-from planning import pick_plan, update_plan, update_refs
+from ops import add, assign, check_blockers, land_proof, move, reblock
+from planning import pick_plan, update_plan, update_refs, valid_sha
 
 REPORT_KEYS = ("created", "updated", "unchanged", "held", "refused", "collisions")
 
@@ -62,21 +62,31 @@ def _keys(item):
     return {normalise(n) for n in [item.get("id", ""), *item.get("aliases", [])] if str(n).strip()}
 
 
-def _colliding(items):
-    """Indexes of rows whose id/aliases normalise onto another row's key."""
-    owner, bad = {}, set()
+def _hits(conn, raw, item):
+    return {t for t in (resolve(conn, n) for n in [raw, *item.get("aliases", [])]) if t}
+
+
+def _colliding(conn, items):
+    """Indexes of rows whose id/aliases normalise onto another row's key, or that resolve to the
+    same existing task as another row (two rows, one task: never last-wins)."""
+    owner, by_task, bad = {}, {}, set()
     for i, item in enumerate(items):
         for key in _keys(item):
             if key in owner and owner[key] != i:
                 bad |= {i, owner[key]}
             owner.setdefault(key, i)
+        for task_id in _hits(conn, str(item.get("id", "")).strip(), item):
+            if task_id in by_task:
+                bad |= {i, by_task[task_id]}
+            by_task.setdefault(task_id, i)
     return bad
 
 
 def history_facts(repo, policy, items):
     """One fetch + one batched land check over landed rows with a sha. ({id: facts}, warning)."""
+    # Only well-formed shas reach git; a malformed one is refused with its row (validate_refs).
     rows = [{"id": str(it.get("id", "")).strip(), "refs": it.get("refs") or {}} for it in items
-            if it.get("stage") == "landed" and (it.get("refs") or {}).get("sha")]
+            if it.get("stage") == "landed" and valid_sha((it.get("refs") or {}).get("sha"))]
     if not rows:
         return {}, None
     try:
@@ -89,7 +99,7 @@ def import_json(conn, policy, repo, now, items, *, seed=False, source=None, sinc
                 history=False):
     report = {k: [] for k in REPORT_KEYS}
     report["warnings"] = []
-    colliding = _colliding(items)
+    colliding = _colliding(conn, items)
     facts = {}
     if history:
         facts, warning = history_facts(repo, policy, items)
@@ -104,7 +114,7 @@ def import_json(conn, policy, repo, now, items, *, seed=False, source=None, sinc
             hold(conn, now, raw, item, source, "collision")
             report["collisions"].append(raw)
             continue
-        hits = {t for t in (resolve(conn, n) for n in [raw, *item.get("aliases", [])]) if t}
+        hits = _hits(conn, raw, item)
         if len(hits) > 1:
             hold(conn, now, raw, item, source, "collision")
             report["collisions"].append(raw)
@@ -150,20 +160,51 @@ def _history_row(conn, policy, repo, now, raw, item, hits, facts, source, report
     report["created"].append(raw)
 
 
+HELD_SUFFIX = ":dup"
+
+
 def hold(conn, now, raw, item, source, reason):
+    """Hold a row. Same raw id + same payload refreshes that row; a different payload under the
+    same raw id gets its own row (<id>:dup<n>), so held payloads never overwrite each other."""
     payload = json.dumps(item, sort_keys=True)
     with write_tx(conn):
+        rows = conn.execute("SELECT import_id, payload FROM held_imports WHERE import_id=? OR"
+                            " substr(import_id, 1, ?)=?", (raw, len(raw) + len(HELD_SUFFIX), raw + HELD_SUFFIX)).fetchall()
+        same = next((r["import_id"] for r in rows if r["payload"] == payload), None)
+        if same:
+            conn.execute("UPDATE held_imports SET last_at=?, source=?, reason=? WHERE import_id=?",
+                         (iso(now), source, reason, same))
+            return same
+        taken = {r["import_id"] for r in rows}
+        key, n = raw, 1
+        while key in taken:
+            n += 1
+            key = f"{raw}{HELD_SUFFIX}{n}"
         conn.execute("INSERT INTO held_imports(import_id, source, first_at, last_at, payload, reason, state)"
-                     " VALUES(?,?,?,?,?,?,'held') ON CONFLICT(import_id) DO UPDATE SET last_at=excluded.last_at,"
-                     " payload=excluded.payload, source=excluded.source, reason=excluded.reason, state='held'",
-                     (raw, source, iso(now), iso(now), payload, reason))
+                     " VALUES(?,?,?,?,?,?,'held')", (key, source, iso(now), iso(now), payload, reason))
+        return key
 
 
 def upsert(conn, policy, repo, now, task_id, item):
     """Update what the record sets: aliases, title, deps, refs, planning fields, owner, stage, blocked_by.
 
     A field the record does not carry is never reset (a blocked task keeps its stage and blockers).
+    All or nothing: the whole row is one transaction (nested writes are savepoints), so a refused
+    owner or stage change rolls back the title/refs/plan writes before it. A land proof runs first,
+    outside the transaction, so no probe holds the write lock.
     """
+    task = task_dict(get_task(conn, task_id))
+    if item.get("owner"):
+        validate_name("owner", item["owner"])
+    stage = item.get("stage")
+    proof = None
+    if stage == "landed" and task["stage"] != "landed":
+        proof = land_proof(repo, policy, {**task, "refs": {**task["refs"], **(item.get("refs") or {})}})
+    with write_tx(conn):
+        return _upsert_tx(conn, policy, repo, now, task_id, item, proof)
+
+
+def _upsert_tx(conn, policy, repo, now, task_id, item, proof):
     changed = False
     with write_tx(conn):
         task = task_dict(get_task(conn, task_id))
@@ -193,7 +234,7 @@ def upsert(conn, policy, repo, now, task_id, item):
     if stage and stage != task["stage"]:
         blockers = _blockers(item) if stage == "blocked" else ()
         changed |= bool(move(conn, policy, repo, now, task_id, stage, reason=item.get("reason"),
-                             until=item.get("until"), blocked_by=blockers))
+                             until=item.get("until"), blocked_by=blockers, proof=proof))
     elif "blocked_by" in item and task["stage"] == "blocked":
         changed |= reblock(conn, now, task_id, check_blockers(conn, item["blocked_by"]))
     return changed

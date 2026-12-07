@@ -108,6 +108,7 @@ def build_parser():
     hb.add_argument("task_id")
     hc = h_sub.add_parser("create", parents=w, help="create a task from the held record")
     hc.add_argument("held_id")
+    hc.add_argument("--since-now", action="store_true", help="no stage_since in the record: use now (warned)")
     hd = h_sub.add_parser("drop", parents=w, help="drop a held row (kept, with the reason)")
     hd.add_argument("held_id")
     hd.add_argument("--reason")

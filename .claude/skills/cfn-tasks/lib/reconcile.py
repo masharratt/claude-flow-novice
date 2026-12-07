@@ -120,9 +120,10 @@ class Tick:
         return out
 
     def _landed(self, dep):
-        row = self.conn.execute("SELECT t.stage FROM aliases a JOIN tasks t ON t.id=a.task_id WHERE a.alias=lower(?)",
-                                (dep,)).fetchone()
-        return bool(row and row["stage"] == "landed")
+        """Landed on proof. An --history row stored landed with land_verified=0 never counts."""
+        row = self.conn.execute("SELECT t.stage, t.land_verified FROM aliases a JOIN tasks t ON t.id=a.task_id"
+                                " WHERE a.alias=lower(?)", (dep,)).fetchone()
+        return bool(row and row["stage"] == "landed" and row["land_verified"] != 0)
 
     def ladder(self, task, kind, missing):
         key = f"{kind}|{task['owner']}|{task['deadline_at']}"
@@ -247,7 +248,7 @@ class Tick:
             if task["stage"] == "blocked" and task["id"] not in skipped:
                 cleared = conditions.satisfied(self, task, cond_states)
                 if cleared:
-                    conditions.unblock(self, task, cleared)
+                    conditions.unblock(self, task, cleared, cond_states)
                     continue
             got = facts.get(task["id"]) or {}
             if got.get("landed") is True and task["stage"] in AUTO_LAND_FROM:

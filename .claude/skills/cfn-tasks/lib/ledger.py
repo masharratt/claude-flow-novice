@@ -4,6 +4,7 @@ One SQLite file per project per host (WAL). Every write goes through write_tx()
 (BEGIN IMMEDIATE + busy_timeout) so concurrent writers serialise instead of losing rows.
 """
 import hashlib
+import itertools
 import json
 import os
 import re
@@ -113,8 +114,16 @@ def resolve_ledger(repo, policy, policy_file):
 
 
 # ------------------------------------------------------------------ connection
-def connect(path, create, rule="caller"):
-    """Open the ledger. create=False refuses a missing file (readers never create)."""
+UPGRADE_HINT = "run any write command (e.g. cfn-tasks note <id> <text>) to upgrade it"
+
+
+def connect(path, create, rule="caller", upgrade=None):
+    """Open the ledger. create=False refuses a missing file (readers never create).
+
+    upgrade (default: create) migrates an older schema. Read-only commands pass upgrade=False
+    and refuse an older ledger with exit 2 instead of writing to it; status/query read it as is.
+    """
+    upgrade = create if upgrade is None else upgrade
     if not create and not os.path.exists(path):
         raise LedgerError(f"ledger not found: {path} (chosen by {rule})")
     if create:
@@ -128,7 +137,11 @@ def connect(path, create, rule="caller"):
             conn.executescript(schema.TABLES)
         else:
             conn.execute("SELECT count(*) FROM tasks").fetchone()
-        schema.migrate(conn)
+        if upgrade:
+            schema.migrate(conn)
+        elif schema.version(conn) < schema.SCHEMA_VERSION:
+            raise LedgerError(f"ledger schema v{schema.version(conn)} is older than v{schema.SCHEMA_VERSION}: "
+                              f"{path}: {UPGRADE_HINT}")
         if create:
             conn.executescript(schema_sql())
     except sqlite3.DatabaseError as exc:
@@ -136,8 +149,23 @@ def connect(path, create, rule="caller"):
     return conn
 
 
+_savepoints = itertools.count(1)
+
+
 @contextmanager
 def write_tx(conn):
+    """BEGIN IMMEDIATE, or a SAVEPOINT inside an open transaction so callers compose all-or-nothing."""
+    if conn.in_transaction:
+        name = f"sp{next(_savepoints)}"
+        conn.execute(f"SAVEPOINT {name}")
+        try:
+            yield conn
+        except BaseException:
+            conn.execute(f"ROLLBACK TO {name}")
+            conn.execute(f"RELEASE {name}")
+            raise
+        conn.execute(f"RELEASE {name}")
+        return
     conn.execute("BEGIN IMMEDIATE")
     try:
         yield conn

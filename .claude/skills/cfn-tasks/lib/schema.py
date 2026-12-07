@@ -7,7 +7,7 @@ writers racing on an old ledger serialise on BEGIN IMMEDIATE and the second is a
 """
 from views import VIEWS
 
-SCHEMA_VERSION = 1
+SCHEMA_VERSION = 2
 
 # Tables new in v1, created by migrate() for old ledgers too.
 NEW_TABLES = """
@@ -51,23 +51,26 @@ ADDED_COLUMNS = (
     ("tasks", "notes", "TEXT"),
     ("tasks", "attrs", "TEXT NOT NULL DEFAULT '{}'"),
     ("tasks", "blocked_by", "TEXT NOT NULL DEFAULT '[]'"),
+    # v2: NULL = landed on proof; 0/1 = an --history row's land check (0 never satisfies a blocker)
+    ("tasks", "land_verified", "INTEGER"),
     ("held_imports", "reason", "TEXT"),
     ("held_imports", "state", "TEXT NOT NULL DEFAULT 'held'"),
     ("held_imports", "resolution", "TEXT"),
 )
 
 
-def _version(conn):
+def version(conn):
     return conn.execute("PRAGMA user_version").fetchone()[0]
 
 
 def migrate(conn):
     """Bring the ledger to SCHEMA_VERSION. Idempotent; a current ledger costs one PRAGMA read."""
-    if _version(conn) >= SCHEMA_VERSION:
+    if version(conn) >= SCHEMA_VERSION:
         return False
     conn.execute("BEGIN IMMEDIATE")
     try:
-        if _version(conn) >= SCHEMA_VERSION:
+        start = version(conn)
+        if start >= SCHEMA_VERSION:
             conn.execute("ROLLBACK")
             return False
         for stmt in filter(str.strip, NEW_TABLES.split(";")):
@@ -77,7 +80,8 @@ def migrate(conn):
             if column not in have:
                 conn.execute(f"ALTER TABLE {table} ADD COLUMN {column} {decl}")
         # v0 merged --blocked-by into deps; a blocked task's deps were its blockers.
-        conn.execute("UPDATE tasks SET blocked_by=deps WHERE stage='blocked' AND blocked_by='[]'")
+        if start < 1:
+            conn.execute("UPDATE tasks SET blocked_by=deps WHERE stage='blocked' AND blocked_by='[]'")
         for name, body in VIEWS.items():
             conn.execute(f"DROP VIEW IF EXISTS {name}")
             conn.execute(f"CREATE VIEW {name} AS {body.strip()}")

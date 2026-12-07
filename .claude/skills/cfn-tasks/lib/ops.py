@@ -112,13 +112,14 @@ def add(conn, policy, repo, now, *, task_id, title, stage="planned", owner=None,
         conn.execute(
             "INSERT INTO tasks(id, project, title, kind, stage, owner, fallback, stage_since, deadline_at,"
             " reason, until_at, deps, refs, created_at, updated_at, grp, plan_start, plan_end, estimate, notes,"
-            " attrs, blocked_by) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)",
+            " attrs, blocked_by, land_verified) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)",
             (task_id, project, title, "task", stage, owner, fallback, iso(since),
              iso(deadline) if deadline else None, reason, iso(parse_time(until)) if until else None,
              json.dumps(list(deps)), json.dumps(refs, sort_keys=True), iso(now), iso(now),
              columns.get("grp"), columns.get("plan_start"), columns.get("plan_end"), columns.get("estimate"),
              columns.get("notes"), columns.get("attrs") or "{}",
-             json.dumps(blockers if stage == "blocked" else [])))
+             json.dumps(blockers if stage == "blocked" else []),
+             int(history["verified"]) if history and stage == "landed" else None))
         record_refs(conn, task_id, refs, now)
         add_event(conn, task_id, now, to_stage=stage, field="created", new=title, evidence=evidence)
     return task_id
@@ -126,7 +127,7 @@ def add(conn, policy, repo, now, *, task_id, title, stage="planned", owner=None,
 
 # ------------------------------------------------------------------ move
 def move(conn, policy, repo, now, raw, stage, *, evidence=None, reason=None, until=None, blocked_by=(),
-         refs=None):
+         refs=None, proof=None):
     """Change stage. Returns True (moved), "blocked_by" (re-blocked in place) or False (unchanged).
 
     blocked and parked need --reason and --until; blocked also needs --blocked-by. On a task that
@@ -151,9 +152,12 @@ def move(conn, policy, repo, now, raw, stage, *, evidence=None, reason=None, unt
         raise Refused(f"{stage} needs --reason and --until missing=[{', '.join(missing)}]")
     if stage == "blocked" and not blockers:
         raise Refused("blocked needs the blocking task ids missing=[--blocked-by]")
-    proof = dict(evidence or {})
+    facts = dict(evidence or {})
     if stage == "landed":
-        proof.update(land_proof(repo, policy, task))
+        # --ref sha=... on the same move: prove the new sha, not the stored one.
+        facts.update(proof if proof is not None else
+                     land_proof(repo, policy, {**task, "refs": {**task["refs"], **validate_refs(refs)}}))
+    proof = facts
     with write_tx(conn):
         current = task_dict(get_task(conn, task["id"]))
         if current["stage"] != task["stage"]:

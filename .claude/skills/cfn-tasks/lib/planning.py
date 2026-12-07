@@ -5,6 +5,7 @@ Refs (G4): tasks.refs holds the current value per key; ref_history keeps every v
 so a task can carry many lanes over time.
 """
 import json
+import re
 
 from ledger import TERMINAL, Refused, actor, add_event, get_task, iso, parse_time, task_dict, validate_name, write_tx
 from policy import stage_conf
@@ -112,10 +113,20 @@ def update_plan(conn, task, fields, now):
     return changed
 
 
+SHA_RE = re.compile(r"[0-9a-fA-F]{7,40}")
+
+
+def valid_sha(value):
+    return bool(SHA_RE.fullmatch(str(value or "")))
+
+
 def validate_refs(refs):
+    """Ref keys/values are inert names; refs.sha must be 7-40 hex before any git command sees it."""
     for key, value in (refs or {}).items():
         validate_name("ref key", key)
         validate_name(f"ref {key}", value)
+        if key == "sha" and not valid_sha(value):
+            raise Refused(f"refs.sha must be 7-40 hex unexpected=[{value}]")
     return refs or {}
 
 

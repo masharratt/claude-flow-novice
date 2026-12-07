@@ -59,8 +59,8 @@ Each seeded record needs `stage_since` (ISO or epoch) or `stage_since_from: {"fi
 
 ## Import modes
 - Upsert (no flag): updates only what a record carries: title, aliases, deps, refs, planning fields, owner, stage, blocked_by (event per changed field). A blocked task keeps its stage and blockers unless the record sets them. Unknown ids are held (reason `unknown id`).
-- Collisions: rows whose id/aliases normalise to one key within the import, or that hit two existing tasks, are held with reason `collision`. Every import prints `missing=[held] unexpected=[refused] collisions=[...]` and exits 1 on any refusal or collision.
-- `--history`: terminal rows only (others refused). Created with evidence `{evidence_source, verified}`; verified=1 only when the one batched land check finds the sha on main. Rows without a sha are stored verified=0, never refused; a failed fetch stores all verified=0 with a WARN.
+- Collisions: rows whose id/aliases normalise to one key within the import, or that hit two existing tasks, are held with reason `collision`. Every import prints `missing=[held] unexpected=[refused] collisions=[...]` and exits 1 on any refusal or collision. Two rows resolving to the same existing task are a collision too. A refused upsert row writes nothing (one transaction per row). Held rows sharing a raw id keep separate payloads (`<id>:dup<n>`); `held create` follows the import evidence-time rule (`--since-now` to use now).
+- `--history`: terminal rows only (others refused). Created with evidence `{evidence_source, verified}`; verified=1 only when the one batched land check finds the sha on main. A row stored landed with verified=0 never satisfies a blocker or a dep (no auto-unblock, no dep-landed breach). Rows without a sha are stored verified=0, never refused; a failed fetch stores all verified=0 with a WARN.
 - Records may carry `group plan_start plan_end estimate notes attrs blocked_by`.
 
 ## Asking the ledger
@@ -82,7 +82,8 @@ Read-only: `status` and `query` open the ledger with SQLite `mode=ro` and `PRAGM
 - Planning fields: group, plan_start, plan_end, estimate (minutes), notes, attrs (JSON object; `attrs.<k>=v` sets one key).
 - Refs: `--ref k=v` on add/move/set; `tasks.refs` is the latest value per key, `ref_history` keeps every value (a task can have many lanes over time). `refs.batch` groups tasks (`list --batch`); probes receive whole task rows (refs, group, attrs).
 - Conditions: `blocked_by` entries may be `cond:<name>` (must exist). Reconcile probes every condition once per tick (input `[{id: "cond:<name>", name, kind: "condition"}]`, output `{"cond:<name>": {"met": true}}`); a condition without a probe is set by hand. A blocked task whose blockers are all met conditions or landed tasks is moved back to the stage it was blocked from (`UNBLOCK` line, event evidence `unblocked_by`).
-- Tables: tasks, events (append-only, triggers enforce), alerts (dedupe + ladder), aliases, held_imports (state held|bound|created|dropped, reason), ref_history, conditions. Schema version in `PRAGMA user_version` (1); older ledgers migrate on open, idempotently.
+- Tables: tasks, events (append-only, triggers enforce), alerts (dedupe + ladder), aliases, held_imports (state held|bound|created|dropped, reason), ref_history, conditions. Schema version in `PRAGMA user_version` (2). Write commands (and `reconcile --act`) migrate an older ledger on open, idempotently and safely from two writers at once; read-only commands (list, show, export, held/cond list, dry reconcile) never migrate and exit 2 with "run any write command ... to upgrade"; status/query read an older ledger as is.
+- refs.sha must be 7-40 hex; it is checked before any git command sees it.
 
 ## Reconcile
 1. Runs each open task's stage probe. Probe failure (non-zero, bad JSON, failed fetch, stale ref) is an alert on `probe:<name>`; the task is skipped. `probe_skip_breach_ticks` (3) skips in a row become a breach on the task.

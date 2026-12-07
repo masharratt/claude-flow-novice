@@ -753,7 +753,7 @@ test_b1_planning() {
     eq 1 "$RC" "G1 non-integer estimate refused"
     ct set ZZ-P1 plan_end=2025-12-01
     eq 1 "$RC" "G1 plan_end before plan_start refused"
-    eq 1 "$(sql "PRAGMA user_version")" "G1 new ledger is schema version 1"
+    eq 2 "$(sql "PRAGMA user_version")" "G1 new ledger is schema version 2"
 
     log_step "G1 WHEN a v0 ledger is written by this version"
     make_v0_ledger "$T/v0.db"
@@ -761,7 +761,7 @@ test_b1_planning() {
     eq 0 "$RC" "G1 set on a v0 ledger migrates and writes"
     OUT=$(CFN_TASKS_DB="$T/v0.db" "$CLI" list 2>&1) && RC=0 || RC=$?
     eq 0 "$RC" "G1 a second open of the migrated ledger is a no-op"
-    eq "1|5|[\"ZZ-OLDDEP\"]" "$(CFN_TASKS_DB="$T/v0.db" sql "SELECT (SELECT user_version FROM pragma_user_version), estimate, blocked_by FROM tasks WHERE id='ZZ-OLD'")" "G1 migration: version 1, columns added, blocked deps copied to blocked_by"
+    eq "2|5|[\"ZZ-OLDDEP\"]" "$(CFN_TASKS_DB="$T/v0.db" sql "SELECT (SELECT user_version FROM pragma_user_version), estimate, blocked_by FROM tasks WHERE id='ZZ-OLD'")" "G1 migration: version 2, columns added, blocked deps copied to blocked_by"
 
     log_step "G3 actor: --actor, CFN_TASKS_ACTOR, mailbox whoami, else cli"
     ct note ZZ-P1 "flagged" --actor lane-7
@@ -1019,6 +1019,177 @@ test_b1_policy() {
     eq "ready,assigned,building,review,blocked,parked" "$(python3 -c 'import json,sys; s=json.load(open(sys.argv[1]))["stages"]; print(",".join(k for k in ("ready","assigned","building","review","blocked","parked") if k in s and s[k].get("sla_minutes") is None))' "$PROJECT_ROOT/.claude/skills/cfn-tasks/templates/policy.json" 2>&1)" "G12 template lists every pre-passed stage with a null SLA"
 }
 
+# ---------------------------------------------------------------- batch B1 review fixes
+# make_v0_realistic <path>: a v0 ledger as a fleet would have it: triggers, old views, a blocked task
+# whose deps are its blockers, an unblocked task with ordinary deps, events and alerts.
+make_v0_realistic() {
+    python3 - "$1" <<'PY'
+import sqlite3, sys
+c = sqlite3.connect(sys.argv[1])
+c.executescript("""
+CREATE TABLE tasks(id TEXT PRIMARY KEY, project TEXT, title TEXT, kind TEXT NOT NULL DEFAULT 'task',
+  stage TEXT NOT NULL, owner TEXT, fallback TEXT, stage_since TEXT NOT NULL, deadline_at TEXT, next_check_at TEXT,
+  reason TEXT, until_at TEXT, deps TEXT NOT NULL DEFAULT '[]', refs TEXT NOT NULL DEFAULT '{}',
+  created_at TEXT NOT NULL, updated_at TEXT NOT NULL);
+CREATE TABLE events(seq INTEGER PRIMARY KEY AUTOINCREMENT, task_id TEXT NOT NULL, at TEXT NOT NULL, actor TEXT,
+  from_stage TEXT, to_stage TEXT, field TEXT, old TEXT, new TEXT, evidence TEXT, note TEXT);
+CREATE TABLE alerts(task_id TEXT NOT NULL, stage TEXT NOT NULL, level INTEGER NOT NULL, key TEXT NOT NULL,
+  first_at TEXT NOT NULL, last_at TEXT NOT NULL, count INTEGER NOT NULL DEFAULT 1,
+  delivered_to TEXT NOT NULL DEFAULT '[]', PRIMARY KEY(task_id, stage, key));
+CREATE TABLE aliases(alias TEXT PRIMARY KEY, task_id TEXT NOT NULL);
+CREATE TABLE held_imports(import_id TEXT PRIMARY KEY, source TEXT, first_at TEXT NOT NULL, last_at TEXT NOT NULL,
+  payload TEXT NOT NULL);
+CREATE TRIGGER events_append_only_u BEFORE UPDATE ON events BEGIN SELECT RAISE(ABORT, 'events are append-only'); END;
+CREATE TRIGGER events_append_only_d BEFORE DELETE ON events BEGIN SELECT RAISE(ABORT, 'events are append-only'); END;
+CREATE VIEW v_waiting_on AS SELECT t.id, j.value AS blocked_by FROM tasks t, json_each(t.deps) j WHERE t.stage = 'blocked';
+CREATE VIEW v_open AS SELECT t.id, t.stage FROM tasks t WHERE t.stage NOT IN ('landed','dropped');
+""")
+T = "2025-12-01T00:00:00Z"
+rows = [("ZZ-V1", "blocked", '["ZZ-V2", "ZZ-V3"]', "2025-12-09T00:00:00Z", "waits"),
+        ("ZZ-V2", "building", '["ZZ-V3"]', None, None),
+        ("ZZ-V3", "passed", '[]', None, None),
+        ("ZZ-V4", "blocked", '["ZZ-V3"]', "2025-12-09T00:00:00Z", "waits too")]
+for tid, stage, deps, until, reason in rows:
+    c.execute("INSERT INTO tasks(id, title, stage, stage_since, until_at, reason, deps, created_at, updated_at)"
+              " VALUES(?,?,?,?,?,?,?,?,?)", (tid, tid.lower(), stage, T, until, reason, deps, T, T))
+    c.execute("INSERT INTO aliases VALUES(?,?)", (tid.lower(), tid))
+    c.execute("INSERT INTO events(task_id, at, actor, to_stage, field, new) VALUES(?,?,?,?,?,?)",
+              (tid, T, "fixture", "planned", "created", tid))
+    if stage != "planned":
+        c.execute("INSERT INTO events(task_id, at, actor, from_stage, to_stage, field, old, new)"
+                  " VALUES(?,?,?,?,?,?,?,?)", (tid, T, "fixture", "planned", stage, "stage", "planned", stage))
+c.execute("INSERT INTO alerts(task_id, stage, level, key, first_at, last_at) VALUES('ZZ-V3','passed',1,'deadline|landing|x',?,?)", (T, T))
+c.execute("INSERT INTO alerts(task_id, stage, level, key, first_at, last_at) VALUES('probe:git-landed','probe',1,'probe-failure',?,?)", (T, T))
+c.execute("INSERT INTO held_imports VALUES('ZZ-VH', 'old.json', ?, ?, '{\"id\": \"ZZ-VH\"}')", (T, T))
+c.commit()
+PY
+}
+
+test_b1_review_fixes() {
+    log_step "FIX-C1 GIVEN a --history row stored landed with verified=0"
+    fresh_env b1fix
+    local sha_off sha_on n
+    sha_off=$(branch_commit fleet/zz-hv1 hv1.txt)
+    sha_on=$(branch_commit fleet/zz-hv2 hv2.txt); land_merge fleet/zz-hv2
+    echo '[{"id":"ZZ-HV1","title":"unverified","stage":"landed","refs":{"sha":"'"$sha_off"'"}},{"id":"ZZ-HV2","title":"verified","stage":"landed","refs":{"sha":"'"$sha_on"'"}}]' > "$T/h.json"
+    at 0; ct import --json "$T/h.json" --history
+    eq 0 "$RC" "FIX-C1 history import exits 0"
+    ct add ZZ-HB1 --title b1 --stage building
+    ct add ZZ-HB2 --title b2 --stage building
+    ct block ZZ-HB1 --by ZZ-HV1 --reason r --until $((T0 + 5 * DAY))
+    ct block ZZ-HB2 --by ZZ-HV2 --reason r --until $((T0 + 5 * DAY))
+    at $HOUR; ct reconcile --act
+    eq blocked "$(stage_of ZZ-HB1)" "FIX-C1 a verified=0 history landing does not satisfy a blocker"
+    hasnt "$OUT" "dep landed: ZZ-HV1" "FIX-C1 a verified=0 landing is not a dep-landed breach either"
+    eq building "$(stage_of ZZ-HB2)" "FIX-C1 control: a verified=1 history landing does unblock"
+
+    log_step "FIX-W1 auto-unblock re-checks blockers inside the write"
+    ct cond add gate
+    ct cond set gate met
+    ct add ZZ-W1 --title w1 --stage building
+    ct block ZZ-W1 --by cond:gate --reason r --until $((T0 + 5 * DAY))
+    at $((2 * HOUR))
+    OUT=$(CFN_TASKS_TEST_HOOK_PRE_UNBLOCK="$CLI block ZZ-W1 --by ZZ-HB1" "$CLI" reconcile --act 2>&1) || true
+    eq blocked "$(stage_of ZZ-W1)" "FIX-W1 blockers changed underneath: no unblock"
+    eq '["ZZ-HB1"]' "$(sql "SELECT blocked_by FROM tasks WHERE id='ZZ-W1'")" "FIX-W1 the concurrent re-block is kept"
+    has "$OUT" "SKIP ZZ-W1" "FIX-W1 reconcile reports the skipped unblock"
+
+    log_step "FIX-W2 move landed --ref sha=: the proof runs on the new sha"
+    ct add ZZ-R1 --title r1 --stage landing --sha "$sha_off"
+    ct move ZZ-R1 landed --ref sha="$sha_on"
+    eq 0 "$RC" "FIX-W2 move landed with the new sha accepted"
+    eq landed "$(stage_of ZZ-R1)" "FIX-W2 task landed"
+    has "$(sql "SELECT evidence FROM events WHERE task_id='ZZ-R1' AND to_stage='landed'")" "$sha_on" "FIX-W2 evidence names the new sha"
+
+    log_step "FIX-W3 a refused upsert row writes nothing"
+    ct add ZZ-AT1 --title orig
+    n=$(sql "SELECT count(*) FROM events")
+    echo '[{"id":"ZZ-AT1","title":"new","owner":"bad;x"}]' > "$T/at1.json"
+    ct import --json "$T/at1.json"
+    eq 1 "$RC" "FIX-W3 bad owner refuses the row"
+    echo '[{"id":"ZZ-AT1","title":"new2","stage":"blocked"}]' > "$T/at2.json"
+    ct import --json "$T/at2.json"
+    eq 1 "$RC" "FIX-W3 incomplete stage change refuses the row"
+    eq orig "$(sql "SELECT title FROM tasks WHERE id='ZZ-AT1'")" "FIX-W3 title untouched by refused rows"
+    eq "$n" "$(sql "SELECT count(*) FROM events")" "FIX-W3 no events from refused rows"
+
+    log_step "FIX-W4 two rows resolving to one existing task collide"
+    ct add ZZ-AT2 --title two --alias ZZ-AT2-ALT
+    echo '[{"id":"ZZ-AT2","title":"x"},{"id":"ZZ-AT2-ALT","title":"y"}]' > "$T/at3.json"
+    ct import --json "$T/at3.json"
+    eq 1 "$RC" "FIX-W4 exits 1"
+    has "$OUT" "collisions=[ZZ-AT2, ZZ-AT2-ALT]" "FIX-W4 both rows reported"
+    eq two "$(sql "SELECT title FROM tasks WHERE id='ZZ-AT2'")" "FIX-W4 no last-wins write"
+
+    log_step "FIX-W6 held create needs an evidence time"
+    echo '[{"id":"ZZ-HN1","title":"n"}]' > "$T/hn.json"
+    ct import --json "$T/hn.json"
+    ct held create ZZ-HN1
+    eq 1 "$RC" "FIX-W6 held create without stage_since refused"
+    has "$OUT" "missing=[stage_since" "FIX-W6 refusal names stage_since"
+    ct held create ZZ-HN1 --since-now
+    eq 0 "$RC" "FIX-W6 --since-now accepts it"
+    has "$OUT" "WARN ZZ-HN1" "FIX-W6 --since-now warns"
+
+    log_step "FIX-W7 held rows with one raw id keep both payloads"
+    echo '[{"id":"ZZ-DUP","title":"a"},{"id":"ZZ-DUP","title":"b"}]' > "$T/dup.json"
+    ct import --json "$T/dup.json"
+    eq 2 "$(sql "SELECT count(*) FROM held_imports WHERE payload LIKE '%\"ZZ-DUP\"%'")" "FIX-W7 both held payloads kept"
+    ct import --json "$T/dup.json"
+    eq 2 "$(sql "SELECT count(*) FROM held_imports WHERE payload LIKE '%\"ZZ-DUP\"%'")" "FIX-W7 re-import adds no third row"
+
+    log_step "FIX-SHA history and ref shas are validated before git sees them"
+    mkdir -p "$T/shim"
+    # shellcheck disable=SC2016  # the generated script's own text stays literal
+    printf '#!/usr/bin/env bash\necho "$*" >> "%s"\nexec %s "$@"\n' "$T/git-calls.log" "$(command -v git)" > "$T/shim/git"
+    chmod +x "$T/shim/git"
+    echo '[{"id":"ZZ-BADSHA","title":"x","stage":"landed","refs":{"sha":"main"}}]' > "$T/badsha.json"
+    OUT=$(PATH="$T/shim:$PATH" "$CLI" import --json "$T/badsha.json" --history 2>&1) && RC=0 || RC=$?
+    eq 1 "$RC" "FIX-SHA non-hex history sha refused"
+    local bad_calls; bad_calls=$(grep -c 'main\^' "$T/git-calls.log" 2>/dev/null || true)
+    eq 0 "${bad_calls:-0}" "FIX-SHA bad sha never passed to git"
+    ct add ZZ-BADSHA2 --title x --sha 'zzzz'
+    eq 1 "$RC" "FIX-SHA add --sha with a non-hex value refused"
+
+    log_step "FIX-W5 read-only commands never migrate an old ledger"
+    make_v0_ledger "$T/v0ro.db"
+    OUT=$(CFN_TASKS_DB="$T/v0ro.db" "$CLI" list 2>&1) && RC=0 || RC=$?
+    eq 2 "$RC" "FIX-W5 list on a v0 ledger exits 2"
+    has "$OUT" "run any write command" "FIX-W5 list says how to upgrade"
+    OUT=$(CFN_TASKS_DB="$T/v0ro.db" "$CLI" show ZZ-OLD 2>&1) && RC=0 || RC=$?
+    eq 2 "$RC" "FIX-W5 show on a v0 ledger exits 2"
+    OUT=$(CFN_TASKS_DB="$T/v0ro.db" "$CLI" export --json 2>&1) && RC=0 || RC=$?
+    eq 2 "$RC" "FIX-W5 export on a v0 ledger exits 2"
+    OUT=$(CFN_TASKS_DB="$T/v0ro.db" "$CLI" reconcile 2>&1) && RC=0 || RC=$?
+    eq 2 "$RC" "FIX-W5 dry reconcile on a v0 ledger exits 2"
+    eq 0 "$(CFN_TASKS_DB="$T/v0ro.db" sql "PRAGMA user_version")" "FIX-W5 read-only commands left the schema at v0"
+    OUT=$(CFN_TASKS_DB="$T/v0ro.db" "$CLI" status 2>&1) && RC=0 || RC=$?
+    eq 0 "$RC" "FIX-W5 status still reads a v0 ledger"
+
+    log_step "FIX-W8 a realistic v0 ledger migrated by two writers at once"
+    make_v0_realistic "$T/v0r.db"
+    local before_t before_e before_a pa pb ra=0 rb=0
+    before_t=$(CFN_TASKS_DB="$T/v0r.db" sql "SELECT count(*) FROM tasks")
+    before_e=$(CFN_TASKS_DB="$T/v0r.db" sql "SELECT count(*) FROM events")
+    before_a=$(CFN_TASKS_DB="$T/v0r.db" sql "SELECT count(*) FROM alerts")
+    rm -f "$T/go"
+    ( while [ ! -f "$T/go" ]; do sleep 0.01; done; CFN_TASKS_DB="$T/v0r.db" "$CLI" note ZZ-V2 "writer a" >/dev/null 2>&1 ) & pa=$!
+    ( while [ ! -f "$T/go" ]; do sleep 0.01; done; CFN_TASKS_DB="$T/v0r.db" "$CLI" note ZZ-V3 "writer b" >/dev/null 2>&1 ) & pb=$!
+    touch "$T/go"
+    wait "$pa" || ra=$?
+    wait "$pb" || rb=$?
+    eq "0 0" "$ra $rb" "FIX-W8 both migrating writers exit 0"
+    eq "$before_t" "$(CFN_TASKS_DB="$T/v0r.db" sql "SELECT count(*) FROM tasks")" "FIX-W8 task count unchanged"
+    eq $((before_e + 2)) "$(CFN_TASKS_DB="$T/v0r.db" sql "SELECT count(*) FROM events")" "FIX-W8 events kept, two notes added"
+    eq "$before_a" "$(CFN_TASKS_DB="$T/v0r.db" sql "SELECT count(*) FROM alerts")" "FIX-W8 alert count unchanged"
+    eq '["ZZ-V2", "ZZ-V3"]|["ZZ-V3"]' "$(CFN_TASKS_DB="$T/v0r.db" sql "SELECT group_concat(blocked_by,'|') FROM (SELECT blocked_by FROM tasks WHERE stage='blocked' ORDER BY id)")" "FIX-W8 blocked tasks keep their blockers"
+    eq '[]|["ZZ-V3"]' "$(CFN_TASKS_DB="$T/v0r.db" sql "SELECT blocked_by || '|' || deps FROM tasks WHERE id='ZZ-V2'")" "FIX-W8 unblocked task: deps kept, no blockers"
+    eq 2 "$(CFN_TASKS_DB="$T/v0r.db" sql "PRAGMA user_version")" "FIX-W8 schema at v2"
+    OUT=$(CFN_TASKS_DB="$T/v0r.db" "$CLI" query v_waiting_on --tsv 2>&1) || true
+    has "$OUT" "ZZ-V1	ZZ-V2" "FIX-W8 rebuilt v_waiting_on reads blocked_by"
+}
+
+test_b1_review_fixes
 test_b1_planning
 test_b1_import
 test_b1_block_conditions

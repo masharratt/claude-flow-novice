@@ -7,6 +7,10 @@ output {"cond:<name>": {"met": true}}; only a JSON true counts). A condition wit
 is set by hand (`cond set <name> met|unmet`). A blocked task whose blockers are all met
 conditions or landed tasks is auto-unblocked to the stage it was blocked from.
 """
+import os
+import shlex
+import subprocess
+
 import probes
 from landprobe import ProbeFailure
 from ledger import Refused, get_task, iso, task_dict, validate_name, write_tx
@@ -14,6 +18,7 @@ from ops import apply_stage, check_blockers, move, reblock
 
 STATES = ("met", "unmet")
 FALLBACK_STAGE = "ready"
+TEST_HOOK_ENV = "CFN_TASKS_TEST_HOOK_PRE_UNBLOCK"  # tests only: runs between snapshot and unblock write
 
 
 def cond_add(conn, now, name, probe=None):
@@ -112,7 +117,8 @@ def satisfied(tick, task, states):
     return out or None
 
 
-def unblock(tick, task, evidence):
+def unblock(tick, task, evidence, states):
+    """Move a blocked task back; blockers are re-read and re-checked inside the write."""
     target = blocked_from(tick.conn, task["id"])
     if target in tick.policy["disabled_stages"]:
         target = "planned"
@@ -120,10 +126,17 @@ def unblock(tick, task, evidence):
     if not tick.act:
         tick.lines.append(f"UNBLOCK {task['id']} blocked -> {target} blockers=[{blockers}] (dry)")
         return
+    hook = os.environ.get(TEST_HOOK_ENV)
+    if hook:
+        subprocess.run(shlex.split(hook), check=False, capture_output=True)
     with write_tx(tick.conn):
         current = task_dict(get_task(tick.conn, task["id"]))
         if current["stage"] != "blocked":
             tick.lines.append(f"SKIP {task['id']} unblock: stage changed unexpected=[{current['stage']}]")
+            return
+        if sorted(current["blocked_by"]) != sorted(task["blocked_by"]) or not satisfied(tick, current, states):
+            tick.lines.append(f"SKIP {task['id']} unblock: blockers changed since snapshot "
+                              f"unexpected=[{', '.join(current['blocked_by'])}]")
             return
         apply_stage(tick.conn, tick.policy, current, target, tick.now, evidence={"unblocked_by": evidence},
                     who="cfn-tasks-reconcile", note="auto unblock: blockers satisfied")

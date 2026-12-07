@@ -38,7 +38,7 @@ def cmd_reconcile(args, repo, policy, path, now, rule):
             print("reconcile already running")
             return 0
     try:
-        conn = connect(path, create=False, rule=rule)
+        conn = connect(path, create=False, rule=rule, upgrade=args.act)  # dry never migrates
         lines, summary, code = rec.reconcile(conn, policy, repo, now, args.act, quiet=args.quiet)
     except LedgerError as exc:
         lines, summary, code = [f"LEDGER {exc}"], empty, 2
@@ -114,7 +114,7 @@ def cmd_held(conn, policy, repo, now, args):
     elif args.held_cmd == "bind":
         print(f"bound {args.held_id} -> {held.held_bind(conn, now, args.held_id, args.task_id)}")
     elif args.held_cmd == "create":
-        task_id, warning = held.held_create(conn, policy, repo, now, args.held_id)
+        task_id, warning = held.held_create(conn, policy, repo, now, args.held_id, args.since_now)
         if warning:
             print(warning)
         print(f"created {task_id} from held {args.held_id}")
