@@ -21,6 +21,8 @@ trap cleanup EXIT
 export GIT_CONFIG_GLOBAL=/dev/null GIT_CONFIG_NOSYSTEM=1
 export GIT_AUTHOR_NAME=fixture GIT_AUTHOR_EMAIL=fixture@example.invalid
 export GIT_COMMITTER_NAME=fixture GIT_COMMITTER_EMAIL=fixture@example.invalid
+# Actor default must not reach the real mailbox; G3 sets a stub explicitly.
+export CFN_TASKS_WHOAMI_CMD=""
 
 T0=1764547200                      # 2025-12-01T00:00:00Z, synthetic clock origin
 MIN=60; HOUR=3600; DAY=86400
@@ -702,6 +704,325 @@ test_ac10_concurrent_writers() {
     eq 50 "$(sql "SELECT count(*) FROM events WHERE task_id='ZZ-SHARED' AND field='note'")" "AC10 50 notes on the shared task, none lost"
 }
 
+# ---------------------------------------------------------------- batch B1: planning, actor, refs, evidence, gantt
+# make_v0_ledger <path>: a ledger in the pre-B1 (user_version 0) shape, one blocked task.
+make_v0_ledger() {
+    python3 - "$1" <<'PY'
+import sqlite3, sys
+c = sqlite3.connect(sys.argv[1])
+c.executescript("""
+CREATE TABLE tasks(id TEXT PRIMARY KEY, project TEXT, title TEXT, kind TEXT NOT NULL DEFAULT 'task',
+  stage TEXT NOT NULL, owner TEXT, fallback TEXT, stage_since TEXT NOT NULL, deadline_at TEXT, next_check_at TEXT,
+  reason TEXT, until_at TEXT, deps TEXT NOT NULL DEFAULT '[]', refs TEXT NOT NULL DEFAULT '{}',
+  created_at TEXT NOT NULL, updated_at TEXT NOT NULL);
+CREATE TABLE events(seq INTEGER PRIMARY KEY AUTOINCREMENT, task_id TEXT NOT NULL, at TEXT NOT NULL, actor TEXT,
+  from_stage TEXT, to_stage TEXT, field TEXT, old TEXT, new TEXT, evidence TEXT, note TEXT);
+CREATE TABLE alerts(task_id TEXT NOT NULL, stage TEXT NOT NULL, level INTEGER NOT NULL, key TEXT NOT NULL,
+  first_at TEXT NOT NULL, last_at TEXT NOT NULL, count INTEGER NOT NULL DEFAULT 1,
+  delivered_to TEXT NOT NULL DEFAULT '[]', PRIMARY KEY(task_id, stage, key));
+CREATE TABLE aliases(alias TEXT PRIMARY KEY, task_id TEXT NOT NULL);
+CREATE TABLE held_imports(import_id TEXT PRIMARY KEY, source TEXT, first_at TEXT NOT NULL, last_at TEXT NOT NULL,
+  payload TEXT NOT NULL);
+INSERT INTO tasks(id, title, stage, stage_since, until_at, reason, deps, created_at, updated_at)
+  VALUES('ZZ-OLD', 'old', 'blocked', '2025-12-01T00:00:00Z', '2025-12-09T00:00:00Z', 'old block', '["ZZ-OLDDEP"]',
+         '2025-12-01T00:00:00Z', '2025-12-01T00:00:00Z');
+INSERT INTO aliases VALUES('zz-old', 'ZZ-OLD');
+""")
+c.commit()
+PY
+}
+
+test_b1_planning() {
+    log_step "G1 GIVEN planning fields on add and set"
+    fresh_env b1plan
+    write_policy '{"main_ref":{"remote":""}}'
+    at 0
+    ct add ZZ-P1 --title plan --group art --plan-start 2025-12-02 --plan-end 2025-12-04 --estimate 90 --notes "first pass" --attrs '{"lane":"a"}'
+    eq 0 "$RC" "G1 add with planning fields exits 0"
+    eq "art|2025-12-02T00:00:00Z|2025-12-04T00:00:00Z|90|first pass" "$(sql "SELECT grp, plan_start, plan_end, estimate, notes FROM tasks WHERE id='ZZ-P1'")" "G1 planning fields stored"
+    ct set ZZ-P1 estimate=120 group=code attrs.size=L
+    eq 0 "$RC" "G1 set exits 0"
+    eq "code|120" "$(sql "SELECT grp, estimate FROM tasks WHERE id='ZZ-P1'")" "G1 set changed group and estimate"
+    has "$(sql "SELECT attrs FROM tasks WHERE id='ZZ-P1'")" '"size": "L"' "G1 attrs.k merges one key"
+    has "$(sql "SELECT attrs FROM tasks WHERE id='ZZ-P1'")" '"lane": "a"' "G1 attrs merge keeps the other keys"
+    eq 3 "$(sql "SELECT count(*) FROM events WHERE task_id='ZZ-P1' AND field IN ('estimate','group','attrs')")" "G1 one event per changed field"
+    ct set ZZ-P1 colour=red
+    eq 1 "$RC" "G1 unknown field refused"
+    has "$OUT" "unexpected=[colour]" "G1 refusal names the field"
+    ct set ZZ-P1 estimate=lots
+    eq 1 "$RC" "G1 non-integer estimate refused"
+    ct set ZZ-P1 plan_end=2025-12-01
+    eq 1 "$RC" "G1 plan_end before plan_start refused"
+    eq 1 "$(sql "PRAGMA user_version")" "G1 new ledger is schema version 1"
+
+    log_step "G1 WHEN a v0 ledger is written by this version"
+    make_v0_ledger "$T/v0.db"
+    OUT=$(CFN_TASKS_DB="$T/v0.db" "$CLI" set ZZ-OLD estimate=5 2>&1) && RC=0 || RC=$?
+    eq 0 "$RC" "G1 set on a v0 ledger migrates and writes"
+    OUT=$(CFN_TASKS_DB="$T/v0.db" "$CLI" list 2>&1) && RC=0 || RC=$?
+    eq 0 "$RC" "G1 a second open of the migrated ledger is a no-op"
+    eq "1|5|[\"ZZ-OLDDEP\"]" "$(CFN_TASKS_DB="$T/v0.db" sql "SELECT (SELECT user_version FROM pragma_user_version), estimate, blocked_by FROM tasks WHERE id='ZZ-OLD'")" "G1 migration: version 1, columns added, blocked deps copied to blocked_by"
+
+    log_step "G3 actor: --actor, CFN_TASKS_ACTOR, mailbox whoami, else cli"
+    ct note ZZ-P1 "flagged" --actor lane-7
+    eq lane-7 "$(sql "SELECT actor FROM events WHERE task_id='ZZ-P1' AND note='flagged'")" "G3 --actor stored in events.actor"
+    OUT=$(CFN_TASKS_ACTOR=env-actor "$CLI" note ZZ-P1 by-env 2>&1) || true
+    eq env-actor "$(sql "SELECT actor FROM events WHERE task_id='ZZ-P1' AND note='by-env'")" "G3 CFN_TASKS_ACTOR is the default"
+    printf '#!/usr/bin/env bash\necho owner=someone\necho session=sess-9\necho address=x@y\n' > "$T/whoami.sh"; chmod +x "$T/whoami.sh"
+    OUT=$(CFN_TASKS_WHOAMI_CMD="$T/whoami.sh" "$CLI" note ZZ-P1 by-whoami 2>&1) || true
+    eq sess-9 "$(sql "SELECT actor FROM events WHERE task_id='ZZ-P1' AND note='by-whoami'")" "G3 mailbox whoami session is the next default"
+    ct note ZZ-P1 by-default
+    eq cli "$(sql "SELECT actor FROM events WHERE task_id='ZZ-P1' AND note='by-default'")" "G3 cli when nothing else answers"
+    ct note ZZ-P1 x --actor 'bad;actor'
+    eq 1 "$RC" "G3 invalid actor refused"
+    OUT=$(env -u CFN_TASKS_NOW "$CLI" note ZZ-P1 recent --actor lane-8 2>&1) || true  # v_recent uses the wall clock
+    ct query v_recent --tsv
+    has "$OUT" "lane-8" "G3 v_recent shows the actor"
+
+    log_step "G4 refs: --ref on add/move/set, history per key"
+    ct move ZZ-P1 building --ref lane=lane-1 --ref batch=B7 --actor lane-7
+    eq 0 "$RC" "G4 move with --ref exits 0"
+    ct set ZZ-P1 --ref lane=lane-2
+    eq 0 "$RC" "G4 set --ref exits 0"
+    eq 2 "$(sql "SELECT count(*) FROM ref_history WHERE task_id='ZZ-P1' AND key='lane'")" "G4 two lanes recorded over time"
+    eq "lane-1|lane-7" "$(sql "SELECT value, actor FROM ref_history WHERE task_id='ZZ-P1' AND key='lane' ORDER BY rowid LIMIT 1")" "G4 history row carries the actor"
+    eq "lane-2|B7" "$(sql "SELECT json_extract(refs,'\$.lane'), json_extract(refs,'\$.batch') FROM tasks WHERE id='ZZ-P1'")" "G4 current refs are the latest per key"
+    ct add ZZ-P2 --title second --group art --ref batch=B8 --plan-start 2025-12-01 --plan-end 2025-12-02
+    eq B8 "$(sql "SELECT json_extract(refs,'\$.batch') FROM tasks WHERE id='ZZ-P2'")" "G4 add --ref"
+    ct show ZZ-P1
+    has "$OUT" '"ref_history"' "G4 show lists ref history"
+
+    log_step "G5 evidence: an evidence-only event"
+    local n; n=$(sql "SELECT count(*) FROM events WHERE task_id='ZZ-P1' AND field='stage'")
+    ct evidence ZZ-P1 build=ok landed=true
+    eq 0 "$RC" "G5 evidence exits 0"
+    eq building "$(stage_of ZZ-P1)" "G5 evidence never moves the stage"
+    eq "$n" "$(sql "SELECT count(*) FROM events WHERE task_id='ZZ-P1' AND field='stage'")" "G5 no stage event"
+    has "$(sql "SELECT evidence FROM events WHERE task_id='ZZ-P1' AND field='evidence'")" '"build": "ok"' "G5 evidence recorded"
+    ct evidence ZZ-P1
+    eq 1 "$RC" "G5 evidence without k=v refused"
+
+    log_step "G13 list --batch and probes see refs.batch"
+    ct list --batch B7
+    has "$OUT" "ZZ-P1" "G13 list --batch shows the batch"
+    hasnt "$OUT" "ZZ-P2" "G13 list --batch hides other batches"
+    printf '#!/usr/bin/env bash\ncat > "%s"\necho "{}"\n' "$T/probe-input.json" > "$T/spy.sh"; chmod +x "$T/spy.sh"
+    write_policy '{"main_ref":{"remote":""},"stages":{"building":{"probe":"spy"}},"probes":{"spy":"'"$T/spy.sh"'"}}'
+    ct reconcile
+    has "$(cat "$T/probe-input.json" 2>/dev/null)" '"batch": "B7"' "G13 probe input carries refs.batch"
+    has "$(cat "$T/probe-input.json" 2>/dev/null)" '"group": "code"' "G13 probe input carries the group"
+
+    log_step "GANTT export --format gantt"
+    write_policy '{"main_ref":{"remote":""}}'
+    at $((2 * DAY))
+    ct export --format gantt
+    eq 0 "$RC" "GANTT export exits 0"
+    eq "ZZ-P2,ZZ-P1" "$(python3 -c 'import json,sys; print(",".join(r["id"] for r in json.load(sys.stdin)))' <<<"$OUT" 2>&1)" "GANTT rows sorted by group then plan_start"
+    eq "deps,estimate,group,id,notes,overdue_min,owner,plan_end,plan_start,stage,title,attrs" "$(python3 -c 'import json,sys; r=json.load(sys.stdin)[0]; k=sorted(x for x in r if x!="attrs"); print(",".join(k+["attrs"]))' <<<"$OUT" 2>&1)" "GANTT row has every column"
+    eq 1440 "$(python3 -c 'import json,sys; print(json.load(sys.stdin)[0]["overdue_min"])' <<<"$OUT" 2>&1)" "GANTT overdue_min past plan_end"
+}
+
+test_b1_import() {
+    log_step "G2 GIVEN history rows: landed on main, landed not on main, no sha, dropped"
+    fresh_env b1hist
+    local sha_on sha_off
+    sha_on=$(branch_commit fleet/zz-h1 h1.txt); land_merge fleet/zz-h1
+    sha_off=$(branch_commit fleet/zz-h2 h2.txt)
+    cat > "$T/hist.json" <<JSON
+[{"id":"ZZ-H1","title":"a","stage":"landed","refs":{"sha":"$sha_on"},"evidence_source":"report.md"},
+ {"id":"ZZ-H2","title":"b","stage":"landed","refs":{"sha":"$sha_off"}},
+ {"id":"ZZ-H3","title":"c","stage":"landed"},
+ {"id":"ZZ-H4","title":"d","stage":"dropped","reason":"superseded"},
+ {"id":"ZZ-H5","title":"e","stage":"passed"}]
+JSON
+    mkdir -p "$T/shim"
+    # shellcheck disable=SC2016  # the generated script's own text stays literal
+    printf '#!/usr/bin/env bash\necho "$*" >> "%s"\nexec %s "$@"\n' "$T/git-calls.log" "$(command -v git)" > "$T/shim/git"
+    chmod +x "$T/shim/git"
+    at 0; OUT=$(PATH="$T/shim:$PATH" "$CLI" import --json "$T/hist.json" --history 2>&1) && RC=0 || RC=$?
+    eq 1 "$RC" "G2 a non-terminal history row is refused (exit 1)"
+    has "$OUT" "ZZ-H5" "G2 refusal names the non-terminal row"
+    eq "landed|landed|landed|dropped" "$(sql "SELECT group_concat(stage,'|') FROM (SELECT stage FROM tasks ORDER BY id)")" "G2 terminal rows stored, none refused for lacking proof"
+    has "$(sql "SELECT evidence FROM events WHERE task_id='ZZ-H1'")" '"verified": 1' "G2 landed sha verified=1"
+    has "$(sql "SELECT evidence FROM events WHERE task_id='ZZ-H1'")" '"evidence_source": "report.md"' "G2 evidence_source kept"
+    has "$(sql "SELECT evidence FROM events WHERE task_id='ZZ-H2'")" '"verified": 0' "G2 sha not on main stored verified=0"
+    has "$(sql "SELECT evidence FROM events WHERE task_id='ZZ-H3'")" '"verified": 0' "G2 row without sha stored verified=0"
+    eq 1 "$(grep -c ' fetch ' "$T/git-calls.log" || true)" "G2 one fetch for the whole import"
+
+    log_step "G8 collisions within one import and onto existing tasks"
+    fresh_env b1coll
+    write_policy '{"main_ref":{"remote":""}}'
+    at 0
+    ct add ZZ-E1 --title e1; ct add ZZ-E2 --title e2
+    echo '[{"id":"ZZ-C1","title":"x"},{"id":"fleet/zz-c1","title":"y"},{"id":"ZZ-E1","title":"z","aliases":["ZZ-E2"]},{"id":"ZZ-C2","title":"ok"}]' > "$T/coll.json"
+    ct import --json "$T/coll.json" --seed --since-now
+    eq 1 "$RC" "G8 collisions exit 1"
+    has "$OUT" "collisions=[ZZ-C1, fleet/zz-c1, ZZ-E1]" "G8 collisions listed"
+    has "$OUT" "missing=[" "G8 missing= printed"
+    has "$OUT" "unexpected=[" "G8 unexpected= printed"
+    eq 3 "$(sql "SELECT count(*) FROM held_imports WHERE reason='collision'")" "G8 colliding rows held with reason collision"
+    eq "" "$(sql "SELECT id FROM tasks WHERE id='ZZ-C1'")" "G8 colliding row created nothing"
+    eq ZZ-C2 "$(sql "SELECT id FROM tasks WHERE id='ZZ-C2'")" "G8 clean row still created"
+    eq e1 "$(sql "SELECT title FROM tasks WHERE id='ZZ-E1'")" "G8 existing task untouched"
+
+    log_step "G10 upsert updates deps, blocked_by, refs, planning fields"
+    ct add ZZ-U0 --title dep; ct add ZZ-U9 --title dep2
+    ct add ZZ-U1 --title u1
+    ct add ZZ-U2 --title u2
+    ct move ZZ-U2 blocked --reason r --until $((T0 + DAY)) --blocked-by ZZ-U0
+    echo '[{"id":"ZZ-U1","deps":["ZZ-U0"],"refs":{"lane":"l9"},"estimate":30,"group":"g1"},{"id":"ZZ-U2","title":"u2 renamed","deps":["ZZ-U9"]},{"id":"ZZ-U4","title":"seeded","stage":"blocked","reason":"r","until":"'"$((T0 + DAY))"'","blocked_by":["ZZ-U0"],"stage_since":"'"$T0"'"}]' > "$T/up.json"
+    ct import --json "$T/up.json" --seed
+    eq 0 "$RC" "G10 upsert import exits 0"
+    eq '["ZZ-U0"]|30|g1|l9' "$(sql "SELECT deps, estimate, grp, json_extract(refs,'\$.lane') FROM tasks WHERE id='ZZ-U1'")" "G10 deps, planning fields and refs upserted"
+    eq 4 "$(sql "SELECT count(*) FROM events WHERE task_id='ZZ-U1' AND field IN ('deps','estimate','group','refs.lane')")" "G10 one event per changed field"
+    eq 'blocked|["ZZ-U0"]|u2 renamed' "$(sql "SELECT stage, blocked_by, title FROM tasks WHERE id='ZZ-U2'")" "G10 upsert of a blocked task keeps its stage and blocked_by when the record does not set them"
+    eq '["ZZ-U0"]' "$(sql "SELECT blocked_by FROM tasks WHERE id='ZZ-U4'")" "G10 import accepts blocked_by on seed"
+    echo '[{"id":"ZZ-U2","blocked_by":["ZZ-U9"]}]' > "$T/up2.json"
+    ct import --json "$T/up2.json"
+    eq 'blocked|["ZZ-U9"]' "$(sql "SELECT stage, blocked_by FROM tasks WHERE id='ZZ-U2'")" "G10 a record that sets blocked_by replaces it in place"
+    eq 1 "$(sql "SELECT count(*) FROM events WHERE task_id='ZZ-U2' AND field='blocked_by'")" "G10 blocked_by change is one event"
+
+    log_step "G11 held list / bind / create / drop"
+    echo '[{"id":"ZZ-HX","title":"hx"},{"id":"ZZ-HY","title":"hy","stage_since":"'"$T0"'"},{"id":"ZZ-HZ","title":"hz"}]' > "$T/held.json"
+    ct import --json "$T/held.json"
+    ct held list
+    eq 0 "$RC" "G11 held list exits 0"
+    has "$OUT" "ZZ-HX" "G11 held list shows held rows"
+    ct held bind ZZ-HX ZZ-U1
+    eq 0 "$RC" "G11 held bind exits 0"
+    ct show ZZ-HX
+    has "$OUT" '"id": "ZZ-U1"' "G11 bound held id is now an alias"
+    ct held create ZZ-HY
+    eq 0 "$RC" "G11 held create exits 0"
+    eq hy "$(sql "SELECT title FROM tasks WHERE id='ZZ-HY'")" "G11 held create made the task from the record"
+    ct held drop ZZ-HZ
+    eq 1 "$RC" "G11 held drop without a reason refused"
+    ct held drop ZZ-HZ --reason "not ours"
+    eq 0 "$RC" "G11 held drop with a reason"
+    ct held list
+    hasnt "$OUT" "ZZ-HX" "G11 bound row leaves the list"
+    hasnt "$OUT" "ZZ-HZ" "G11 dropped row leaves the list"
+    eq "dropped|not ours" "$(sql "SELECT state, resolution FROM held_imports WHERE import_id='ZZ-HZ'")" "G11 drop keeps the row with its reason"
+}
+
+test_b1_block_conditions() {
+    log_step "G7 GIVEN a condition probed by policy and tasks blocked on it"
+    fresh_env b1cond
+    printf '#!/usr/bin/env bash\ncat >/dev/null\nif [ -f "%s" ]; then echo "{\\"cond:assets\\": {\\"met\\": true}}"; else echo "{\\"cond:assets\\": {\\"met\\": false}}"; fi\n' "$T/cond-met" > "$T/condprobe.sh"
+    chmod +x "$T/condprobe.sh"
+    write_policy '{"main_ref":{"remote":""},"probes":{"cond-probe":"'"$T/condprobe.sh"'"}}'
+    at 0
+    ct cond add assets --probe cond-probe
+    eq 0 "$RC" "G7 cond add exits 0"
+    ct add ZZ-B0 --title dep --stage building --sha "$(git -C "$T/work" rev-parse main)"
+    ct add ZZ-B1 --title b1 --stage building
+    ct add ZZ-B3 --title b3 --stage review
+    ct block ZZ-B1 --by cond:assets --reason "needs assets"
+    eq 1 "$RC" "BLOCK block without --until refused"
+    has "$OUT" "--until" "BLOCK refusal names --until"
+    ct block ZZ-B1 --by cond:assets --reason "needs assets" --until $((T0 + 5 * DAY))
+    eq 0 "$RC" "G7 block exits 0"
+    eq 'blocked|["cond:assets"]' "$(sql "SELECT stage, blocked_by FROM tasks WHERE id='ZZ-B1'")" "G7 blocked on the condition"
+    ct block ZZ-B3 --by cond:assets,ZZ-B0 --reason both --until $((T0 + 5 * DAY))
+    eq '["ZZ-B0", "cond:assets"]' "$(sql "SELECT blocked_by FROM tasks WHERE id='ZZ-B3'")" "G7 --by takes a comma list"
+    ct block ZZ-B0 --by cond:nope --reason x --until $((T0 + DAY))
+    eq 1 "$RC" "G7 unknown condition refused"
+    has "$OUT" "missing=[cond:nope]" "G7 refusal names the condition"
+    at $HOUR; ct reconcile --act
+    eq blocked "$(stage_of ZZ-B1)" "G7 unmet condition keeps the block"
+    eq unmet "$(sql "SELECT state FROM conditions WHERE name='assets'")" "G7 condition state recorded"
+    touch "$T/cond-met"
+    at $((2 * HOUR)); ct reconcile
+    has "$OUT" "UNBLOCK ZZ-B1" "G7 dry run reports the unblock"
+    eq blocked "$(stage_of ZZ-B1)" "G7 dry run writes nothing"
+    at $((3 * HOUR)); ct reconcile --act
+    eq building "$(stage_of ZZ-B1)" "G7 satisfied condition unblocks to the previous stage"
+    has "$(sql "SELECT evidence FROM events WHERE task_id='ZZ-B1' AND to_stage='building' AND from_stage='blocked'")" "cond:assets" "G7 unblock event carries evidence"
+    eq blocked "$(stage_of ZZ-B3)" "G7 a task also blocked on an unlanded task stays blocked"
+    ct move ZZ-B0 landed
+    at $((4 * HOUR)); ct reconcile --act
+    eq review "$(stage_of ZZ-B3)" "G7 condition met + dep landed unblocks"
+
+    log_step "BLOCK re-block replaces blocked_by in place"
+    ct add ZZ-B4 --title b4 --stage building
+    ct block ZZ-B4 --by ZZ-B1 --reason r --until $((T0 + 5 * DAY))
+    ct block ZZ-B4 --by ZZ-B3
+    eq 0 "$RC" "BLOCK block on a blocked task exits 0"
+    eq 'blocked|["ZZ-B3"]' "$(sql "SELECT stage, blocked_by FROM tasks WHERE id='ZZ-B4'")" "BLOCK block replaces blocked_by without leaving the stage"
+    ct move ZZ-B4 blocked --blocked-by ZZ-B1
+    eq 0 "$RC" "BLOCK move blocked on a blocked task exits 0"
+    has "$OUT" "blocked_by" "BLOCK move says blocked_by changed, not unchanged"
+    eq '["ZZ-B1"]' "$(sql "SELECT blocked_by FROM tasks WHERE id='ZZ-B4'")" "BLOCK move --blocked-by replaces blocked_by"
+    eq 2 "$(sql "SELECT count(*) FROM events WHERE task_id='ZZ-B4' AND field='blocked_by'")" "BLOCK one event per blocked_by change"
+    eq 1 "$(sql "SELECT count(*) FROM events WHERE task_id='ZZ-B4' AND field='stage'")" "BLOCK still one stage event"
+    ct block --help
+    has "$OUT" "--reason and --until" "BLOCK help states --reason and --until"
+    ct move --help
+    has "$OUT" "--reason and --until" "BLOCK move help states --reason and --until"
+    ct park --help
+    has "$OUT" "--reason and --until" "BLOCK park help states --reason and --until"
+
+    log_step "PARK needs a reason and an until"
+    ct add ZZ-K1 --title k1 --stage building
+    ct park ZZ-K1 --reason later
+    eq 1 "$RC" "PARK without --until refused"
+    ct park ZZ-K1 --reason later --until $((T0 + 9 * DAY))
+    eq 0 "$RC" "PARK exits 0"
+    eq parked "$(stage_of ZZ-K1)" "PARK moved to parked"
+
+    log_step "G6 probe overrides by group"
+    printf '#!/usr/bin/env bash\npython3 -c '"'"'import json,sys; print(json.dumps({t["id"]: {"landed": True} for t in json.load(sys.stdin)}))'"'"'\n' > "$T/art.sh"; chmod +x "$T/art.sh"
+    write_policy '{"main_ref":{"remote":""},"probes":{"art-landed":"'"$T/art.sh"'"},"probe_overrides":[{"match":{"group":"art"},"stage":"landing","probe":"art-landed"}]}'
+    ct add ZZ-A1 --title art --stage landing --group art
+    ct add ZZ-A2 --title code --stage landing --group code
+    ct add ZZ-A3 --title art3 --stage landing --group art
+    ct move ZZ-A3 landed
+    eq landed "$(stage_of ZZ-A3)" "G6 move landed uses the override probe"
+    at $((5 * HOUR)); ct reconcile --act
+    eq landed "$(stage_of ZZ-A1)" "G6 art task auto-landed by the override probe"
+    eq landing "$(stage_of ZZ-A2)" "G6 other groups keep the stage probe"
+    write_policy '{"main_ref":{"remote":""},"probe_overrides":[{"match":{"colour":"art"},"stage":"bogus","probe":"x"}]}'
+    ct reconcile
+    eq 2 "$RC" "G6 bad override refused at policy load"
+    has "$OUT" "probe_overrides[0]" "G6 refusal names the override"
+}
+
+test_b1_policy() {
+    log_step "G9 policy extends and git config pointer"
+    fresh_env b1pol
+    mkdir -p "$T/fakehome/shared" "$T/work/.cfn-tasks"
+    printf '{"main_ref":{"remote":""},"queries":{"shared-q":"SELECT 1 AS one"}}\n' > "$T/fakehome/shared/policy.json"
+    printf '{"extends":"~/shared/policy.json","queries":{"local-q":"SELECT 2 AS two"}}\n' > "$T/work/.cfn-tasks/policy.json"
+    at 0; ct add ZZ-G1 --title g
+    pol() { OUT=$(cd "$T/work" && env -u CFN_TASKS_POLICY -u CFN_TASKS_REPO HOME="$T/fakehome" "$CLI" "$@" 2>&1) && RC=0 || RC=$?; }
+    pol query shared-q --tsv
+    eq 0 "$RC" "G9 extended policy loaded"
+    pol query local-q --tsv
+    eq 0 "$RC" "G9 repo keys overlay the extended policy"
+    pol where
+    has "$OUT" "$T/fakehome/shared/policy.json" "G9 where prints the extends chain"
+    printf '{"main_ref":{"remote":""},"queries":{"git-q":"SELECT 3 AS three"}}\n' > "$T/git-policy.json"
+    git -C "$T/work" config cfn-tasks.policy "$T/git-policy.json"
+    pol query git-q --tsv
+    eq 0 "$RC" "G9 git config cfn-tasks.policy honoured"
+    pol where
+    has "$OUT" "git config cfn-tasks.policy" "G9 where names the git config rule"
+
+    log_step "G12 SLAs per stage from policy"
+    write_policy '{"main_ref":{"remote":""},"stages":{"building":{"sla_minutes":60},"review":{"sla_start":30,"sla_verdict":120}}}'
+    ct add ZZ-S1 --title s --stage building
+    eq 2025-12-01T01:00:00Z "$(sql "SELECT deadline_at FROM tasks WHERE id='ZZ-S1'")" "G12 building SLA from policy"
+    at $HOUR; ct move ZZ-S1 review
+    eq 2025-12-01T01:30:00Z "$(sql "SELECT deadline_at FROM tasks WHERE id='ZZ-S1'")" "G12 review deadline from sla_start"
+    at $((HOUR + 10 * MIN)); ct evidence ZZ-S1 review_started=yes
+    eq 2025-12-01T03:10:00Z "$(sql "SELECT deadline_at FROM tasks WHERE id='ZZ-S1'")" "G12 review_started evidence switches to sla_verdict"
+    eq "ready,assigned,building,review,blocked,parked" "$(python3 -c 'import json,sys; s=json.load(open(sys.argv[1]))["stages"]; print(",".join(k for k in ("ready","assigned","building","review","blocked","parked") if k in s and s[k].get("sla_minutes") is None))' "$PROJECT_ROOT/.claude/skills/cfn-tasks/templates/policy.json" 2>&1)" "G12 template lists every pre-passed stage with a null SLA"
+}
+
+test_b1_planning
+test_b1_import
+test_b1_block_conditions
+test_b1_policy
 test_review_fixes
 test_trial_feedback
 test_ledger_resolver

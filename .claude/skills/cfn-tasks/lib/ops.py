@@ -1,12 +1,16 @@
-"""Ledger writes (the single writer): add, move, assign, note, snooze, import; and reads."""
+"""Ledger writes (the single writer): add, move, assign, note, snooze; and reads.
+
+Imports live in importer.py, planning fields/refs/evidence in planning.py, conditions and
+block/park in conditions.py, the holding list in held.py.
+"""
 import json
-import os
 
 import probes
 from landprobe import NAME as LAND_PROBE, ProbeFailure
 from ledger import (STAGES, TERMINAL, Refused, add_event, bind_alias, get_task, iso, normalise,
                     parse_time, resolve, task_dict, validate_name, write_tx)
-from policy import stage_conf
+from planning import check_window, plan_values, record_refs, ref_history, update_refs, validate_refs
+from policy import override_probe, stage_conf
 
 
 # ------------------------------------------------------------------ helpers
@@ -18,17 +22,35 @@ def _check_stage(policy, stage):
 
 
 def land_proof(repo, policy, task):
-    """Run the land probe now; return its facts or raise Refused naming the failed check."""
+    """Run the land probe now; return its facts or raise Refused naming the failed check.
+
+    A probe_overrides entry for the task's current stage (or for "landed") replaces git-landed.
+    """
+    name = (override_probe(policy, task, task.get("stage")) if task.get("stage") else None) or \
+        override_probe(policy, task, "landed") or LAND_PROBE
     try:
-        facts = probes.run(LAND_PROBE, repo, policy, [task]).get(task["id"]) or {}
+        facts = probes.run(name, repo, policy, [task]).get(task["id"]) or {}
     except ProbeFailure as exc:
-        raise Refused(f"move to landed refused: check={LAND_PROBE} probe failed: {exc}") from exc
+        raise Refused(f"move to landed refused: check={name} probe failed: {exc}") from exc
+    if not isinstance(facts, dict):
+        raise Refused(f"move to landed refused: check={name} probe failed: no facts returned")
     if facts.get("error"):
-        raise Refused(f"move to landed refused: check={LAND_PROBE} probe failed: {facts['error']}")
+        raise Refused(f"move to landed refused: check={name} probe failed: {facts['error']}")
     if facts.get("landed") is not True:
         missing = ", ".join(facts.get("missing") or ["landed=true"])
-        raise Refused(f"move to landed refused: check={LAND_PROBE} failed missing=[{missing}]")
-    return facts
+        raise Refused(f"move to landed refused: check={name} failed missing=[{missing}]")
+    return {"probe": name, **facts}
+
+
+def check_blockers(conn, blockers):
+    """blocked_by entries: task ids/aliases or cond:<name>; a condition must exist."""
+    for entry in blockers:
+        validate_name("blocked-by id", entry)
+    missing = [b for b in blockers if b.startswith("cond:") and
+               not conn.execute("SELECT 1 FROM conditions WHERE name=?", (b[len("cond:"):],)).fetchone()]
+    if missing:
+        raise Refused(f"unknown condition missing=[{', '.join(missing)}] (add it: cfn-tasks cond add <name>)")
+    return sorted(set(blockers))
 
 
 def stage_fields(policy, stage, since, owner, fallback, until=None):
@@ -36,8 +58,10 @@ def stage_fields(policy, stage, since, owner, fallback, until=None):
     conf = stage_conf(policy, stage)
     owner = conf.get("owner_role") or owner
     fallback = conf.get("fallback_role") or fallback
-    if stage in ("blocked", "parked"):
+    if stage in ("blocked", "parked") and until:
         deadline = until
+    elif stage == "review" and conf.get("sla_start") is not None:
+        deadline = since + int(conf["sla_start"]) * 60
     elif conf.get("sla_minutes") is not None:
         deadline = since + int(conf["sla_minutes"]) * 60
     else:
@@ -58,7 +82,9 @@ def raise_alert(conn, task, key, now, level=1):
 
 # ------------------------------------------------------------------ add
 def add(conn, policy, repo, now, *, task_id, title, stage="planned", owner=None, refs=None, aliases=(),
-        deps=(), project=None, stage_since=None, until=None, reason=None):
+        deps=(), project=None, stage_since=None, until=None, reason=None, plan=None, blocked_by=(),
+        history=None):
+    """Create a task. history: evidence dict for an --history import row (no land probe; verified in it)."""
     _check_stage(policy, stage)
     validate_name("task id", task_id)
     for name in (*aliases, *deps):
@@ -67,11 +93,15 @@ def add(conn, policy, repo, now, *, task_id, title, stage="planned", owner=None,
         validate_name("owner", owner)
     if stage == "dropped" and not reason:
         raise Refused("drop needs a reason missing=[--reason]")
+    refs = validate_refs(refs)
+    columns = plan_values(plan or {})
+    check_window(columns.get("plan_start"), columns.get("plan_end"))
+    blockers = check_blockers(conn, blocked_by)
     since = parse_time(stage_since) if stage_since is not None else now
-    refs = refs or {}
-    evidence = None
-    if stage == "landed":
-        evidence = land_proof(repo, policy, {"id": task_id, "refs": refs})
+    evidence = history
+    if stage == "landed" and history is None:
+        evidence = land_proof(repo, policy, {"id": task_id, "refs": refs, "group": columns.get("grp"),
+                                             "kind": "task", "stage": None})
     owner, fallback, deadline = stage_fields(policy, stage, since, owner, None, parse_time(until))
     with write_tx(conn):
         existing = resolve(conn, task_id)
@@ -81,19 +111,36 @@ def add(conn, policy, repo, now, *, task_id, title, stage="planned", owner=None,
             bind_alias(conn, alias, task_id)
         conn.execute(
             "INSERT INTO tasks(id, project, title, kind, stage, owner, fallback, stage_since, deadline_at,"
-            " reason, until_at, deps, refs, created_at, updated_at) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)",
+            " reason, until_at, deps, refs, created_at, updated_at, grp, plan_start, plan_end, estimate, notes,"
+            " attrs, blocked_by) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)",
             (task_id, project, title, "task", stage, owner, fallback, iso(since),
              iso(deadline) if deadline else None, reason, iso(parse_time(until)) if until else None,
-             json.dumps(list(deps)), json.dumps(refs, sort_keys=True), iso(now), iso(now)))
+             json.dumps(list(deps)), json.dumps(refs, sort_keys=True), iso(now), iso(now),
+             columns.get("grp"), columns.get("plan_start"), columns.get("plan_end"), columns.get("estimate"),
+             columns.get("notes"), columns.get("attrs") or "{}",
+             json.dumps(blockers if stage == "blocked" else [])))
+        record_refs(conn, task_id, refs, now)
         add_event(conn, task_id, now, to_stage=stage, field="created", new=title, evidence=evidence)
     return task_id
 
 
 # ------------------------------------------------------------------ move
-def move(conn, policy, repo, now, raw, stage, *, evidence=None, reason=None, until=None, blocked_by=()):
+def move(conn, policy, repo, now, raw, stage, *, evidence=None, reason=None, until=None, blocked_by=(),
+         refs=None):
+    """Change stage. Returns True (moved), "blocked_by" (re-blocked in place) or False (unchanged).
+
+    blocked and parked need --reason and --until; blocked also needs --blocked-by. On a task that
+    is already blocked, --blocked-by replaces its blockers without leaving the stage.
+    """
     _check_stage(policy, stage)
     task = task_dict(get_task(conn, raw))
+    blockers = check_blockers(conn, blocked_by)
     if task["stage"] == stage:
+        if stage == "blocked" and blockers:
+            return "blocked_by" if reblock(conn, now, task["id"], blockers, reason, until, refs) else False
+        if refs:
+            with write_tx(conn):
+                update_refs(conn, task_dict(get_task(conn, task["id"])), refs, now)
         return False
     if task["stage"] in TERMINAL:
         raise Refused(f"move refused: {task['id']} is terminal unexpected=[{task['stage']} -> {stage}]")
@@ -101,10 +148,8 @@ def move(conn, policy, repo, now, raw, stage, *, evidence=None, reason=None, unt
         raise Refused("drop needs a reason missing=[--reason]")
     if stage in ("blocked", "parked") and (not reason or not until):
         missing = [flag for flag, val in (("--reason", reason), ("--until", until)) if not val]
-        raise Refused(f"{stage} needs a reason and an until missing=[{', '.join(missing)}]")
-    for dep in blocked_by:
-        validate_name("blocked-by id", dep)
-    if stage == "blocked" and not blocked_by:
+        raise Refused(f"{stage} needs --reason and --until missing=[{', '.join(missing)}]")
+    if stage == "blocked" and not blockers:
         raise Refused("blocked needs the blocking task ids missing=[--blocked-by]")
     proof = dict(evidence or {})
     if stage == "landed":
@@ -114,20 +159,51 @@ def move(conn, policy, repo, now, raw, stage, *, evidence=None, reason=None, unt
         if current["stage"] != task["stage"]:
             raise Refused(f"move refused: stage changed underneath unexpected=[{current['stage']}]")
         apply_stage(conn, policy, current, stage, now, evidence=proof or None, reason=reason,
-                    until=parse_time(until), blocked_by=blocked_by)
+                    until=parse_time(until), blocked_by=blockers)
+        if refs:
+            update_refs(conn, task_dict(get_task(conn, task["id"])), refs, now)
     return True
+
+
+def reblock(conn, now, task_id, blockers, reason=None, until=None, refs=None):
+    """Replace a blocked task's blockers (and reason/until when given) in place; event per change."""
+    changed = False
+    with write_tx(conn):
+        task = task_dict(get_task(conn, task_id))
+        if task["stage"] != "blocked":
+            raise Refused(f"re-block refused: stage changed underneath unexpected=[{task['stage']}]")
+        if blockers != sorted(task["blocked_by"]):
+            conn.execute("UPDATE tasks SET blocked_by=?, updated_at=? WHERE id=?",
+                         (json.dumps(blockers), iso(now), task_id))
+            add_event(conn, task_id, now, field="blocked_by", old=json.dumps(task["blocked_by"]),
+                      new=json.dumps(blockers), note=reason)
+            changed = True
+        if reason and reason != task["reason"]:
+            conn.execute("UPDATE tasks SET reason=?, updated_at=? WHERE id=?", (reason, iso(now), task_id))
+            add_event(conn, task_id, now, field="reason", old=task["reason"], new=reason)
+            changed = True
+        if until:
+            new = iso(parse_time(until))
+            if new != task["until_at"]:
+                conn.execute("UPDATE tasks SET until_at=?, deadline_at=?, updated_at=? WHERE id=?",
+                             (new, new, iso(now), task_id))
+                add_event(conn, task_id, now, field="until_at", old=task["until_at"], new=new)
+                changed = True
+        if refs:
+            changed |= update_refs(conn, task, refs, now)
+    return changed
 
 
 def apply_stage(conn, policy, task, stage, now, *, evidence=None, reason=None, until=None, blocked_by=(),
                 who=None, note=None):
     """Write a stage change inside an open transaction (shared by move and the reconciler)."""
     owner, fallback, deadline = stage_fields(policy, stage, now, task["owner"], task["fallback"], until)
-    deps = sorted(set(task["deps"]) | set(blocked_by))
+    blockers = sorted(set(blocked_by)) if stage == "blocked" else []
     conn.execute(
         "UPDATE tasks SET stage=?, owner=?, fallback=?, stage_since=?, deadline_at=?, next_check_at=NULL,"
-        " reason=?, until_at=?, deps=?, updated_at=? WHERE id=?",
+        " reason=?, until_at=?, blocked_by=?, updated_at=? WHERE id=?",
         (stage, owner, fallback, iso(now), iso(deadline) if deadline else None, reason,
-         iso(until) if until else None, json.dumps(deps), iso(now), task["id"]))
+         iso(until) if until else None, json.dumps(blockers), iso(now), task["id"]))
     add_event(conn, task["id"], now, from_stage=task["stage"], to_stage=stage, field="stage",
               old=task["stage"], new=stage, evidence=evidence, note=note or reason, who=who)
 
@@ -201,103 +277,6 @@ def snooze(conn, policy, now, raw, until, reason=None):
     return used + 1
 
 
-# ------------------------------------------------------------------ import
-def evidence_time(item, now, since_now, base_dir):
-    """stage_since for a seeded record: given, or a file's mtime, or (only with --since-now) now.
-
-    Seeding with "now" hid every breach in the MDTWII dry trial, so it is opt-in and warned.
-    Returns (epoch, warning or None); raises Refused.
-    """
-    if item.get("stage_since") not in (None, ""):
-        try:
-            return parse_time(item["stage_since"]), None
-        except ValueError as exc:
-            raise Refused(f"bad stage_since unexpected=[{item['stage_since']}]") from exc
-    source = item.get("stage_since_from")
-    if source is not None:
-        path = source.get("file") if isinstance(source, dict) else None
-        if not path:
-            raise Refused("stage_since_from needs a file missing=[stage_since_from.file]")
-        path = path if os.path.isabs(path) else os.path.join(base_dir or os.getcwd(), path)
-        if not os.path.exists(path):
-            raise Refused(f"evidence file not found missing=[{path}]")
-        return int(os.path.getmtime(path)), None
-    if since_now:
-        return now, f"WARN {item.get('id')} stage_since absent, using now (--since-now)"
-    raise Refused("no evidence time missing=[stage_since or stage_since_from] (or pass --since-now)")
-
-
-def import_json(conn, policy, repo, now, items, *, seed=False, source=None, since_now=False, base_dir=None):
-    """Seed (--seed creates unknown ids) or upsert by alias; unmatched ids are held, never created."""
-    report = {"created": [], "updated": [], "unchanged": [], "held": [], "refused": [], "warnings": []}
-    for item in items:
-        raw = str(item.get("id", "")).strip()
-        if not raw:
-            report["refused"].append("<row without id>")
-            continue
-        names = [raw, *item.get("aliases", [])]
-        hits = {t for t in (resolve(conn, n) for n in names) if t}
-        if len(hits) > 1:
-            report["refused"].append(f"{raw} (aliases map to {', '.join(sorted(hits))})")
-            continue
-        try:
-            if not hits:
-                if seed:
-                    since, warning = evidence_time(item, now, since_now, base_dir)
-                    add(conn, policy, repo, now, task_id=raw, title=item.get("title"),
-                        stage=item.get("stage", "planned"), owner=item.get("owner"), refs=item.get("refs"),
-                        aliases=item.get("aliases", []), deps=item.get("deps", []),
-                        project=item.get("project"), stage_since=since,
-                        until=item.get("until"), reason=item.get("reason"))
-                    report["created"].append(raw)
-                    if warning:
-                        report["warnings"].append(warning)
-                else:
-                    _hold(conn, now, raw, item, source)
-                    report["held"].append(raw)
-                continue
-            changed = _upsert(conn, policy, repo, now, hits.pop(), item)
-            report["updated" if changed else "unchanged"].append(raw)
-        except Refused as exc:
-            report["refused"].append(f"{raw} ({exc})")
-    return report
-
-
-def _hold(conn, now, raw, item, source):
-    payload = json.dumps(item, sort_keys=True)
-    with write_tx(conn):
-        conn.execute("INSERT INTO held_imports(import_id, source, first_at, last_at, payload) VALUES(?,?,?,?,?)"
-                     " ON CONFLICT(import_id) DO UPDATE SET last_at=excluded.last_at, payload=excluded.payload,"
-                     " source=excluded.source", (raw, source, iso(now), iso(now), payload))
-
-
-def _upsert(conn, policy, repo, now, task_id, item):
-    changed = False
-    with write_tx(conn):
-        task = task_dict(get_task(conn, task_id))
-        for alias in item.get("aliases", []):
-            validate_name("alias", alias)
-            changed |= bind_alias(conn, alias, task_id)
-        if "title" in item and item["title"] != task["title"]:
-            conn.execute("UPDATE tasks SET title=?, updated_at=? WHERE id=?", (item["title"], iso(now), task_id))
-            add_event(conn, task_id, now, field="title", old=task["title"], new=item["title"])
-            changed = True
-        if item.get("refs"):
-            merged = {**task["refs"], **item["refs"]}
-            if merged != task["refs"]:
-                conn.execute("UPDATE tasks SET refs=?, updated_at=? WHERE id=?",
-                             (json.dumps(merged, sort_keys=True), iso(now), task_id))
-                add_event(conn, task_id, now, field="refs", old=json.dumps(task["refs"], sort_keys=True),
-                          new=json.dumps(merged, sort_keys=True))
-                changed = True
-    if item.get("owner") and item["owner"] != task["owner"]:
-        changed |= assign(conn, policy, now, task_id, item["owner"])
-    if item.get("stage") and item["stage"] != task["stage"]:
-        changed |= move(conn, policy, repo, now, task_id, item["stage"], reason=item.get("reason"),
-                        until=item.get("until"), blocked_by=item.get("deps", []))
-    return changed
-
-
 # ------------------------------------------------------------------ reads
 def all_tasks(conn):
     return [task_dict(r) for r in conn.execute("SELECT * FROM tasks ORDER BY id")]
@@ -312,6 +291,7 @@ def show(conn, raw):
     task["aliases"] = aliases_of(conn, task["id"])
     task["events"] = [dict(r) for r in conn.execute("SELECT * FROM events WHERE task_id=? ORDER BY seq", (task["id"],))]
     task["alerts"] = [dict(r) for r in conn.execute("SELECT * FROM alerts WHERE task_id=?", (task["id"],))]
+    task["ref_history"] = ref_history(conn, task["id"])
     return task
 
 
@@ -334,5 +314,5 @@ def overdue(task, now):
     return bool(deadline and now > deadline)
 
 
-__all__ = ["add", "move", "assign", "note", "snooze", "import_json", "show", "export", "all_tasks",
-           "apply_stage", "overdue", "raise_alert", "normalise"]
+__all__ = ["add", "move", "reblock", "assign", "note", "snooze", "show", "export", "all_tasks", "apply_stage",
+           "overdue", "raise_alert", "normalise", "check_blockers", "land_proof"]

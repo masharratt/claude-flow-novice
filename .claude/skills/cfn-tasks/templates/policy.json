@@ -1,5 +1,5 @@
 {
-  "_doc": "cfn-tasks policy defaults. A project overrides any key in <repo>/.cfn-tasks/policy.json (or CFN_TASKS_POLICY); objects merge key by key. Limits live here as named keys, never as literals in code. \"ledger\": ledger path (~ expanded, relative = from the main worktree root); CFN_TASKS_DB beats it, the XDG state dir is the fallback. \"queries\": name -> one SELECT/WITH statement, run read-only by `cfn-tasks query <name>`.",
+  "_doc": "cfn-tasks policy defaults. A project overrides any key in <repo>/.cfn-tasks/policy.json (or CFN_TASKS_POLICY); objects merge key by key. Limits live here as named keys, never as literals in code. \"ledger\": ledger path (~ expanded, relative = from the main worktree root); CFN_TASKS_DB beats it, the XDG state dir is the fallback. \"queries\": name -> one SELECT/WITH statement, run read-only by `cfn-tasks query <name>`. \"extends\": path of a policy to load first (this file overlays it). \"probe_overrides\": [{\"match\": {\"group\"|\"kind\": v}, \"stage\": s, \"probe\": p}], first match wins. Stage SLAs: sla_minutes per stage, null = no deadline; review also takes sla_start (to start) and sla_verdict (after review_started evidence).",
   "ledger": null,
   "main_ref": {
     "remote": "origin",
@@ -8,6 +8,32 @@
     "max_ref_age_minutes": 60
   },
   "stages": {
+    "ready": {
+      "sla_minutes": null,
+      "owner_role": null,
+      "fallback_role": null,
+      "probe": null
+    },
+    "assigned": {
+      "sla_minutes": null,
+      "owner_role": null,
+      "fallback_role": null,
+      "probe": null
+    },
+    "building": {
+      "sla_minutes": null,
+      "owner_role": null,
+      "fallback_role": null,
+      "probe": null
+    },
+    "review": {
+      "sla_minutes": null,
+      "sla_start": null,
+      "sla_verdict": null,
+      "owner_role": null,
+      "fallback_role": null,
+      "probe": null
+    },
     "passed": {
       "sla_minutes": 1440,
       "owner_role": "landing",
@@ -24,6 +50,18 @@
       "sla_minutes": 1440,
       "owner_role": null,
       "fallback_role": "master",
+      "probe": null
+    },
+    "blocked": {
+      "sla_minutes": null,
+      "owner_role": null,
+      "fallback_role": null,
+      "probe": null
+    },
+    "parked": {
+      "sla_minutes": null,
+      "owner_role": null,
+      "fallback_role": null,
       "probe": null
     }
   },
@@ -43,5 +81,6 @@
     "kind": "ask"
   },
   "heartbeat_file": null,
-  "queries": {}
+  "queries": {},
+  "probe_overrides": []
 }

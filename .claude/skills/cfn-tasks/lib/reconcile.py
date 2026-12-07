@@ -14,11 +14,12 @@ import shlex
 import subprocess
 import time
 
+import conditions
 import probes
 from landprobe import ProbeFailure
 from ledger import TERMINAL, iso, parse_time, task_dict, write_tx
 from ops import all_tasks, apply_stage, overdue
-from policy import address, stage_conf
+from policy import address, probe_for, stage_conf
 
 # cfn: no rework auto-land, add "rework" once the Phase B merge-tree probe exists
 AUTO_LAND_FROM = ("passed", "landing")
@@ -61,7 +62,7 @@ class Tick:
         """Return (facts by task id, set of skipped task ids)."""
         by_probe = {}
         for task in open_tasks:
-            name = stage_conf(self.policy, task["stage"]).get("probe")
+            name = probe_for(self.policy, task)
             if name:
                 by_probe.setdefault(name, []).append(task)
         facts, skipped = {}, set()
@@ -106,10 +107,11 @@ class Tick:
         if conf.get("sla_minutes") is not None and not task["owner"]:
             out.append(("no-owner", ["owner"]))
         if task["stage"] == "blocked":
-            missing = [name for name, val in (("until", task["until_at"]), ("blocked_by", task["deps"])) if not val]
+            missing = [name for name, val in (("until", task["until_at"]), ("blocked_by", task["blocked_by"]))
+                       if not val]
             if missing:
                 out.append(("blocked-incomplete", missing))
-            landed = [d for d in task["deps"] if self._landed(d)]
+            landed = [d for d in task["blocked_by"] if not d.startswith("cond:") and self._landed(d)]
             if landed:
                 out.append(("dep-landed", [f"unblock (dep landed: {', '.join(landed)})"]))
         cap = self._alert(task["id"], task["stage"], f"snooze-cap|{task['owner']}|{task['deadline_at']}")
@@ -240,7 +242,13 @@ class Tick:
         tasks = all_tasks(self.conn)
         open_tasks = [t for t in tasks if t["stage"] not in TERMINAL]
         facts, skipped = self.run_probes(open_tasks)
+        cond_states = conditions.probe_all(self)
         for task in open_tasks:
+            if task["stage"] == "blocked" and task["id"] not in skipped:
+                cleared = conditions.satisfied(self, task, cond_states)
+                if cleared:
+                    conditions.unblock(self, task, cleared)
+                    continue
             got = facts.get(task["id"]) or {}
             if got.get("landed") is True and task["stage"] in AUTO_LAND_FROM:
                 if not self.act:
@@ -278,7 +286,7 @@ def quiet_line(breach, now):
     deadline = parse_time(t["deadline_at"])
     over = f"{(now - deadline) / 3600:.1f}h" if deadline else "-"
     if t["stage"] == "blocked":
-        blocker = f"blocked_by=[{', '.join(t['deps'])}]"
+        blocker = f"blocked_by=[{', '.join(t['blocked_by'])}]"
     else:
         blocker = f"waiting_on={t['owner'] or t['fallback'] or '-'}"
     if t["reason"]:

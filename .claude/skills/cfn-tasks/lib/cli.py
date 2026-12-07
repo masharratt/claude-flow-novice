@@ -2,104 +2,26 @@
 
 Exit codes: 0 ok, 1 refused / breaches, 2 ledger unreadable, zero tasks read, or bad usage.
 """
-import argparse
 import fcntl
 import json
 import os
 import sqlite3
 import sys
 
+import conditions
+import held
+import importer
 import ops
+import planning
 import probes
 import queries
 import reconcile as rec
+from cliargs import build_parser
 from landprobe import ProbeFailure
-from ledger import LedgerError, Refused, connect, now_epoch, parse_time, repo_dir, resolve_ledger
+from ledger import LedgerError, Refused, connect, now_epoch, parse_time, repo_dir, resolve_ledger, set_actor
 from policy import load as load_policy, policy_path
 
-
-def _kv(pairs):
-    out = {}
-    for pair in pairs or []:
-        if "=" not in pair:
-            raise Refused(f"--evidence takes k=v missing=[= in {pair}]")
-        key, value = pair.split("=", 1)
-        out[key] = value
-    return out
-
-
-def build_parser():
-    p = argparse.ArgumentParser(prog="cfn-tasks", description="One task ledger and one reconciler.")
-    sub = p.add_subparsers(dest="cmd", required=True)
-    a = sub.add_parser("add", help="add a task")
-    a.add_argument("id")
-    a.add_argument("--title", required=True)
-    a.add_argument("--stage", default="planned")
-    a.add_argument("--owner")
-    a.add_argument("--sha")
-    a.add_argument("--branch")
-    a.add_argument("--alias", action="append", default=[])
-    a.add_argument("--dep", action="append", default=[])
-    a.add_argument("--project")
-    a.add_argument("--since", help="stage_since (epoch or ISO), for seeding history")
-    a.add_argument("--until")
-    a.add_argument("--reason")
-    m = sub.add_parser("move", help="move a task to a stage (landed needs the land probe to pass)")
-    m.add_argument("id")
-    m.add_argument("stage")
-    m.add_argument("--evidence", action="append", default=[], metavar="K=V")
-    m.add_argument("--reason")
-    m.add_argument("--until")
-    m.add_argument("--blocked-by", action="append", default=[])
-    s = sub.add_parser("assign", help="set owner (role or address) and optionally the deadline")
-    s.add_argument("id")
-    s.add_argument("owner")
-    s.add_argument("--deadline")
-    n = sub.add_parser("note", help="record a note; never moves or closes a task")
-    n.add_argument("id")
-    n.add_argument("text")
-    z = sub.add_parser("snooze", help="push next_check back (capped per stage)")
-    z.add_argument("id")
-    grp = z.add_mutually_exclusive_group(required=True)
-    grp.add_argument("--minutes", type=int)
-    grp.add_argument("--until")
-    z.add_argument("--reason")
-    sh = sub.add_parser("show", help="task, aliases, events and alerts as JSON")
-    sh.add_argument("id")
-    ls = sub.add_parser("list", help="list tasks (TSV)")
-    ls.add_argument("--stage")
-    ls.add_argument("--owner")
-    ls.add_argument("--breach", action="store_true", help="only tasks past deadline/next_check")
-    im = sub.add_parser("import", help="seed (--seed) or upsert by alias from a JSON list")
-    im.add_argument("--json", required=True, dest="path")
-    im.add_argument("--seed", action="store_true", help="create unknown ids (one-shot seeding)")
-    im.add_argument("--since-now", action="store_true",
-                    help="seed records without stage_since/stage_since_from at now (warned)")
-    ex = sub.add_parser("export", help="all tasks as JSON")
-    ex.add_argument("--json", action="store_true", required=True)
-    r = sub.add_parser("reconcile", help="compare ledger with probes, walk the ladder (dry unless --act)")
-    r.add_argument("--act", action="store_true")
-    r.add_argument("--json", action="store_true")
-    r.add_argument("--quiet", action="store_true", help="one line per breach + the summary line")
-    pr = sub.add_parser("probe", help="run a probe: JSON task list on stdin, facts on stdout")
-    pr.add_argument("name")
-    sub.add_parser("where", help="print ledger, policy and repo paths")
-    ow = sub.add_parser("owner", help="owner maintenance")
-    ow_sub = ow.add_subparsers(dest="owner_cmd", required=True)
-    rn = ow_sub.add_parser("rename", help="rename an owner/fallback across all open tasks")
-    rn.add_argument("old")
-    rn.add_argument("new")
-    st = sub.add_parser("status", help="one-screen summary: counts per stage, overdue, my tasks")
-    st.add_argument("--owner")
-    st.add_argument("--stage")
-    st.add_argument("--json", action="store_true")
-    q = sub.add_parser("query", help="run a built-in view (v_open, v_overdue, v_by_owner, v_waiting_on, v_recent)"
-                                     " or a saved SELECT-only query from policy \"queries\"")
-    q.add_argument("name")
-    fmt = q.add_mutually_exclusive_group()
-    fmt.add_argument("--json", action="store_true")
-    fmt.add_argument("--tsv", action="store_true")
-    return p
+WRITERS = ("add", "move", "block", "park", "set", "evidence", "assign", "note", "snooze", "import", "owner")
 
 
 def cmd_reconcile(args, repo, policy, path, now, rule):
@@ -152,35 +74,103 @@ def _one_line(exc):
     return " ".join(str(exc).split())
 
 
-def run(argv):
-    args = build_parser().parse_args(argv)
-    repo = repo_dir()
-    now = now_epoch()
-    policy = load_policy(repo)
-    path, rule = resolve_ledger(repo, policy, policy_path(repo))
-    if args.cmd == "where":
-        print(json.dumps({"ledger": path, "ledger_rule": rule, "policy": policy_path(repo), "repo": repo}, indent=2))
-        return 0
-    if args.cmd == "reconcile":
-        return cmd_reconcile(args, repo, policy, path, now, rule)
-    if args.cmd == "probe":
-        tasks = json.load(sys.stdin)
-        print(json.dumps(probes.run(args.name, repo, policy, tasks), indent=2))
-        return 0
-    if args.cmd in ("status", "query"):
-        return cmd_read(args, policy, path, rule, now)
-    writer = args.cmd in ("add", "move", "assign", "note", "snooze", "import", "owner")
-    conn = connect(path, create=writer, rule=rule)
+def _writer(args):
+    if args.cmd in WRITERS:
+        return True
+    return (args.cmd == "held" and args.held_cmd != "list") or (args.cmd == "cond" and args.cond_cmd != "list")
+
+
+def _tsv(rows, cols):
+    out = ["\t".join(cols)]
+    out += ["\t".join("-" if r.get(c) is None else str(r[c]) for c in cols) for r in rows]
+    return "\n".join(out)
+
+
+def cmd_import(conn, policy, repo, now, args):
+    with open(args.path, encoding="utf-8") as fh:
+        items = json.load(fh)
+    if not isinstance(items, list):
+        raise Refused(f"import expects a JSON list missing=[list in {args.path}]")
+    report = importer.import_json(conn, policy, repo, now, items, seed=args.seed, source=args.path,
+                                  since_now=args.since_now, history=args.history,
+                                  base_dir=os.path.dirname(os.path.abspath(args.path)))
+    for warning in report["warnings"]:
+        print(warning)
+    for key in importer.REPORT_KEYS:
+        print(f"{key}=[{', '.join(report[key])}]")
+    print(f"rows={len(items)} " + " ".join(f"{k}={len(report[k])}" for k in importer.REPORT_KEYS))
+    print(f"missing=[{', '.join(report['held'])}] unexpected=[{', '.join(report['refused'])}] "
+          f"collisions=[{', '.join(report['collisions'])}]")
+    if not items:
+        return 2
+    return 1 if report["refused"] or report["collisions"] else 0
+
+
+def cmd_held(conn, policy, repo, now, args):
+    if args.held_cmd == "list":
+        rows = held.held_list(conn)
+        print(_tsv(rows, ("import_id", "reason", "source", "first_at", "last_at")))
+        print(f"held={len(rows)}")
+    elif args.held_cmd == "bind":
+        print(f"bound {args.held_id} -> {held.held_bind(conn, now, args.held_id, args.task_id)}")
+    elif args.held_cmd == "create":
+        task_id, warning = held.held_create(conn, policy, repo, now, args.held_id)
+        if warning:
+            print(warning)
+        print(f"created {task_id} from held {args.held_id}")
+    else:
+        held.held_drop(conn, now, args.held_id, args.reason)
+        print(f"dropped held {args.held_id}")
+    return 0
+
+
+def cmd_cond(conn, now, args):
+    if args.cond_cmd == "list":
+        rows = conditions.cond_list(conn)
+        print(_tsv(rows, ("name", "probe", "state", "checked_at")))
+        print(f"conditions={len(rows)}")
+    elif args.cond_cmd == "add":
+        added = conditions.cond_add(conn, now, args.name, args.probe)
+        print(f"{'added' if added else 'unchanged'} cond:{args.name}")
+    else:
+        conditions.cond_set(conn, now, args.name, args.state)
+        print(f"cond:{args.name} -> {args.state}")
+    return 0
+
+
+def _moved(task_id, stage, result):
+    if result == "blocked_by":
+        return f"updated {task_id} blocked_by (still blocked)"
+    return f"moved {task_id} -> {stage}" if result else f"unchanged {task_id} already {stage}"
+
+
+def cmd_write(conn, policy, repo, now, args):
+    kv = planning.kv_pairs
     if args.cmd == "add":
         refs = {k: v for k, v in (("sha", args.sha), ("branch", args.branch)) if v}
+        refs.update(kv(args.ref, "--ref"))
+        plan = {k: v for k, v in (("group", args.group), ("plan_start", args.plan_start),
+                                  ("plan_end", args.plan_end), ("estimate", args.estimate),
+                                  ("notes", args.notes), ("attrs", args.attrs)) if v is not None}
         ops.add(conn, policy, repo, now, task_id=args.id, title=args.title, stage=args.stage, owner=args.owner,
                 refs=refs, aliases=args.alias, deps=args.dep, project=args.project, stage_since=args.since,
-                until=args.until, reason=args.reason)
+                until=args.until, reason=args.reason, plan=plan)
         print(f"added {args.id}")
     elif args.cmd == "move":
-        moved = ops.move(conn, policy, repo, now, args.id, args.stage, evidence=_kv(args.evidence),
-                         reason=args.reason, until=args.until, blocked_by=args.blocked_by)
-        print(f"moved {args.id} -> {args.stage}" if moved else f"unchanged {args.id} already {args.stage}")
+        moved = ops.move(conn, policy, repo, now, args.id, args.stage, evidence=kv(args.evidence, "--evidence"),
+                         reason=args.reason, until=args.until, blocked_by=args.blocked_by,
+                         refs=kv(args.ref, "--ref"))
+        print(_moved(args.id, args.stage, moved))
+    elif args.cmd == "block":
+        moved = conditions.block(conn, policy, repo, now, args.id, args.by, args.reason, args.until)
+        print(_moved(args.id, "blocked", moved))
+    elif args.cmd == "park":
+        print(_moved(args.id, "parked", conditions.park(conn, policy, repo, now, args.id, args.reason, args.until)))
+    elif args.cmd == "set":
+        task_id, changed = planning.set_fields(conn, now, args.id, kv(args.fields), kv(args.ref, "--ref"))
+        print(f"{'set' if changed else 'unchanged'} {task_id}")
+    elif args.cmd == "evidence":
+        print(f"evidence {planning.evidence(conn, policy, now, args.id, kv(args.pairs))}")
     elif args.cmd == "assign":
         ops.assign(conn, policy, now, args.id, args.owner, args.deadline)
         print(f"assigned {args.id} -> {args.owner}")
@@ -195,35 +185,57 @@ def run(argv):
         used = ops.snooze(conn, policy, now, args.id, until, args.reason)
         print(f"snoozed {args.id} ({used} of {policy['snooze_cap_per_stage']} this stage)")
     elif args.cmd == "import":
-        with open(args.path, encoding="utf-8") as fh:
-            items = json.load(fh)
-        if not isinstance(items, list):
-            raise Refused(f"import expects a JSON list missing=[list in {args.path}]")
-        report = ops.import_json(conn, policy, repo, now, items, seed=args.seed, source=args.path,
-                                 since_now=args.since_now,
-                                 base_dir=os.path.dirname(os.path.abspath(args.path)))
-        for warning in report["warnings"]:
-            print(warning)
-        for key in ("created", "updated", "unchanged", "held", "refused"):
-            print(f"{key}=[{', '.join(report[key])}]")
-        print(f"rows={len(items)} created={len(report['created'])} updated={len(report['updated'])} "
-              f"unchanged={len(report['unchanged'])} held={len(report['held'])} refused={len(report['refused'])}")
-        if not items:
-            return 2
-        return 1 if report["refused"] else 0
-    elif args.cmd == "show":
+        return cmd_import(conn, policy, repo, now, args)
+    return 0
+
+
+def cmd_list(conn, now, args):
+    tasks = ops.all_tasks(conn)
+    shown = [t for t in tasks if (not args.stage or t["stage"] == args.stage)
+             and (not args.owner or t["owner"] == args.owner)
+             and (not args.batch or t["refs"].get("batch") == args.batch)
+             and (not args.group or t["group"] == args.group)
+             and (not args.breach or ops.overdue(t, now))]
+    for t in shown:
+        print("\t".join(str(t[k] or "-") for k in ("id", "stage", "owner", "stage_since", "deadline_at", "title")))
+    print(f"tasks={len(tasks)} shown={len(shown)}")
+    return 2 if not tasks else 0
+
+
+def run(argv):
+    args = build_parser().parse_args(argv)
+    who = getattr(args, "actor", None) or args.actor_global
+    if who:
+        set_actor(who)
+    repo = repo_dir()
+    now = now_epoch()
+    policy = load_policy(repo)
+    path, rule = resolve_ledger(repo, policy, policy_path(repo))
+    if args.cmd == "where":
+        print(json.dumps({"ledger": path, "ledger_rule": rule, **policy["_source"], "repo": repo}, indent=2))
+        return 0
+    if args.cmd == "reconcile":
+        return cmd_reconcile(args, repo, policy, path, now, rule)
+    if args.cmd == "probe":
+        tasks = json.load(sys.stdin)
+        print(json.dumps(probes.run(args.name, repo, policy, tasks), indent=2))
+        return 0
+    if args.cmd in ("status", "query"):
+        return cmd_read(args, policy, path, rule, now)
+    conn = connect(path, create=_writer(args), rule=rule)
+    if args.cmd in WRITERS:
+        return cmd_write(conn, policy, repo, now, args)
+    if args.cmd == "held":
+        return cmd_held(conn, policy, repo, now, args)
+    if args.cmd == "cond":
+        return cmd_cond(conn, now, args)
+    if args.cmd == "show":
         print(json.dumps(ops.show(conn, args.id), indent=2, default=str))
     elif args.cmd == "export":
-        print(json.dumps(ops.export(conn), indent=2))
+        tasks = ops.export(conn)
+        print(json.dumps(planning.gantt_rows(tasks, now) if args.format == "gantt" else tasks, indent=2))
     elif args.cmd == "list":
-        tasks = ops.all_tasks(conn)
-        shown = [t for t in tasks if (not args.stage or t["stage"] == args.stage)
-                 and (not args.owner or t["owner"] == args.owner)
-                 and (not args.breach or ops.overdue(t, now))]
-        for t in shown:
-            print("\t".join(str(t[k] or "-") for k in ("id", "stage", "owner", "stage_since", "deadline_at", "title")))
-        print(f"tasks={len(tasks)} shown={len(shown)}")
-        return 2 if not tasks else 0
+        return cmd_list(conn, now, args)
     return 0
 
 

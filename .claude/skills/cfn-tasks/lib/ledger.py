@@ -7,12 +7,14 @@ import hashlib
 import json
 import os
 import re
+import shlex
 import sqlite3
 import subprocess
 import time
 from contextlib import contextmanager
 from datetime import datetime, timezone
 
+import schema
 from views import schema_sql
 
 STAGES = ("planned", "ready", "assigned", "building", "review", "passed", "landing",
@@ -22,31 +24,6 @@ BUSY_TIMEOUT_MS = 30000
 # Ids, aliases and owners end up in command lines and mail; keep them inert.
 NAME_RE = re.compile(r"[A-Za-z0-9._:/-]+")
 
-SCHEMA = """
-CREATE TABLE IF NOT EXISTS tasks(
-  id TEXT PRIMARY KEY, project TEXT, title TEXT, kind TEXT NOT NULL DEFAULT 'task',
-  stage TEXT NOT NULL, owner TEXT, fallback TEXT, stage_since TEXT NOT NULL,
-  deadline_at TEXT, next_check_at TEXT, reason TEXT, until_at TEXT,
-  deps TEXT NOT NULL DEFAULT '[]', refs TEXT NOT NULL DEFAULT '{}',
-  created_at TEXT NOT NULL, updated_at TEXT NOT NULL);
-CREATE TABLE IF NOT EXISTS events(
-  seq INTEGER PRIMARY KEY AUTOINCREMENT, task_id TEXT NOT NULL, at TEXT NOT NULL, actor TEXT,
-  from_stage TEXT, to_stage TEXT, field TEXT, old TEXT, new TEXT, evidence TEXT, note TEXT);
-CREATE TABLE IF NOT EXISTS alerts(
-  task_id TEXT NOT NULL, stage TEXT NOT NULL, level INTEGER NOT NULL, key TEXT NOT NULL,
-  first_at TEXT NOT NULL, last_at TEXT NOT NULL, count INTEGER NOT NULL DEFAULT 1,
-  delivered_to TEXT NOT NULL DEFAULT '[]', PRIMARY KEY(task_id, stage, key));
-CREATE TABLE IF NOT EXISTS aliases(alias TEXT PRIMARY KEY, task_id TEXT NOT NULL);
-CREATE TABLE IF NOT EXISTS held_imports(
-  import_id TEXT PRIMARY KEY, source TEXT, first_at TEXT NOT NULL, last_at TEXT NOT NULL,
-  payload TEXT NOT NULL);
-CREATE TRIGGER IF NOT EXISTS events_append_only_u BEFORE UPDATE ON events
-  BEGIN SELECT RAISE(ABORT, 'events are append-only'); END;
-CREATE TRIGGER IF NOT EXISTS events_append_only_d BEFORE DELETE ON events
-  BEGIN SELECT RAISE(ABORT, 'events are append-only'); END;
-"""
-
-SCHEMA += schema_sql()
 
 
 class LedgerError(Exception):
@@ -148,9 +125,12 @@ def connect(path, create, rule="caller"):
         conn.execute(f"PRAGMA busy_timeout={BUSY_TIMEOUT_MS}")
         conn.execute("PRAGMA journal_mode=WAL")
         if create:
-            conn.executescript(SCHEMA)
+            conn.executescript(schema.TABLES)
         else:
             conn.execute("SELECT count(*) FROM tasks").fetchone()
+        schema.migrate(conn)
+        if create:
+            conn.executescript(schema_sql())
     except sqlite3.DatabaseError as exc:
         raise LedgerError(f"ledger unreadable: {path}: {exc}") from exc
     return conn
@@ -217,8 +197,47 @@ def get_task(conn, raw):
     return row
 
 
+WHOAMI_TIMEOUT_S = 5
+_actor = {}
+
+
+def set_actor(name):
+    """--actor for this process; validated like an owner."""
+    _actor["value"] = validate_name("actor", name)
+
+
+def _whoami():
+    """The mailbox session name (`mailbox.sh whoami` session= line), or None.
+
+    CFN_TASKS_WHOAMI_CMD overrides the command; set it empty to skip the lookup.
+    """
+    cmd = os.environ.get("CFN_TASKS_WHOAMI_CMD")
+    if cmd is None:
+        script = os.path.expanduser("~/.claude/skills/cfn-mailbox/mailbox.sh")
+        argv = [script, "whoami"] if os.path.exists(script) else []
+    else:
+        argv = shlex.split(cmd)
+    if not argv:
+        return None
+    try:
+        proc = subprocess.run(argv, capture_output=True, text=True, encoding="utf-8", errors="replace",
+                              timeout=WHOAMI_TIMEOUT_S)
+    except (OSError, subprocess.TimeoutExpired):
+        return None
+    if proc.returncode != 0:
+        return None
+    for line in proc.stdout.splitlines():
+        value = line[len("session="):].strip() if line.startswith("session=") else ""
+        if value and NAME_RE.fullmatch(value) and not value.startswith("-"):
+            return value
+    return None
+
+
 def actor():
-    return os.environ.get("CFN_TASKS_ACTOR") or os.environ.get("MAILBOX_SESSION") or os.environ.get("USER") or "cli"
+    """--actor > CFN_TASKS_ACTOR > mailbox whoami session > "cli" (resolved once per process)."""
+    if "value" not in _actor:
+        _actor["value"] = os.environ.get("CFN_TASKS_ACTOR") or _whoami() or "cli"
+    return _actor["value"]
 
 
 def add_event(conn, task_id, at, *, from_stage=None, to_stage=None, field=None, old=None, new=None,
@@ -235,4 +254,7 @@ def task_dict(row):
     data = dict(row)
     data["deps"] = json.loads(data["deps"] or "[]")
     data["refs"] = json.loads(data["refs"] or "{}")
+    data["blocked_by"] = json.loads(data.get("blocked_by") or "[]")
+    data["attrs"] = json.loads(data.get("attrs") or "{}")
+    data["group"] = data.pop("grp", None)
     return data

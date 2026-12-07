@@ -81,7 +81,7 @@ def status(conn, now, owner=None, stage=None):
 
 def _brief(t):
     return {"id": t["id"], "stage": t["stage"], "owner": t["owner"], "deadline_at": t["deadline_at"],
-            "waiting_on": t["deps"] if t["stage"] == "blocked" else t["owner"], "title": t["title"]}
+            "waiting_on": t["blocked_by"] if t["stage"] == "blocked" else t["owner"], "title": t["title"]}
 
 
 def status_text(data):
