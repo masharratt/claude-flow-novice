@@ -66,7 +66,7 @@ Reviewed: 2026-12-07
 
 - `.claude/skills/cfn-tasks/lib/ledger.py:16`: STAGES is the closed stage vocabulary; TERMINAL is landed and dropped. (source changed; review needed)
 - `.claude/skills/cfn-tasks/lib/ops.py:92`: move validates the stage, refuses terminal tasks, requires reasons for drop, blocked and parked, and runs the land probe before landed. (source changed; review needed)
-- `.claude/skills/cfn-tasks/lib/landprobe.py:70`: The land probe checks patch equivalence against a freshly fetched main ref.
+- `.claude/skills/cfn-tasks/lib/landprobe.py:70`: The land probe checks patch equivalence against a freshly fetched main ref. (source changed; review needed)
 - `.claude/skills/cfn-tasks/lib/reconcile.py:210`: The reconciler auto-moves passed or landing tasks to landed on probe proof, re-reading the stage inside the transaction. (source changed; review needed)
 - `.claude/skills/cfn-tasks/SKILL.md:45`: Skill contract: model, reconcile behavior and what is not in Phase A. (source changed; review needed)
 - `docs/FEATURE_cfn-tasks.md:40`: Design: principles, probes, ladder, rollout phases and acceptance criteria.
