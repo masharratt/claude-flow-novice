@@ -1,0 +1,78 @@
+{
+  "_doc": "Example discover sources (MDTWII shapes). Copy the \"discover\" list into the project policy. Relative glob/path = from the repo root; ~ expanded. Templates {group} take named regex groups (file-glob), columns (tsv), fields (json) or branch/sha/date (git-branches), plus {path} {name} {mtime}.",
+  "discover_on_reconcile": false,
+  "discover": [
+    {
+      "name": "reviews",
+      "kind": "file-glob",
+      "glob": "/mnt/wsl/art/trials/*/REVIEW_*.md",
+      "match": {
+        "line": 1,
+        "regex": "^(?P<verdict>PASS|FAIL) (?P<sha>[0-9a-f]{40})$"
+      },
+      "id": {
+        "from": "filename",
+        "regex": "REVIEW_(?P<id>.+?)_(OPUS|SONNET|FABLE|CODEX|GLM)?\\.md$"
+      },
+      "set": {
+        "stage": {
+          "PASS": "passed",
+          "FAIL": "building"
+        },
+        "refs.sha": "{sha}",
+        "refs.review": "{path}"
+      },
+      "stage_since": "mtime"
+    },
+    {
+      "name": "handoffs",
+      "kind": "file-glob",
+      "glob": "planning/fleet-main/handoffs/HANDOFF_*.md",
+      "match": {
+        "line": "any",
+        "regex": "^READY(?:\\s+(?P<sha>[0-9a-f]{7,40}))?\\b"
+      },
+      "id": {
+        "from": "filename",
+        "regex": "HANDOFF_(?P<id>.+)\\.md$"
+      },
+      "set": {
+        "stage": "review",
+        "refs.handoff": "{path}"
+      },
+      "stage_since": "mtime"
+    },
+    {
+      "name": "lanes",
+      "kind": "tsv",
+      "path": "~/.cache/mdtwii-master/lanes.tsv",
+      "where": {
+        "event": "start"
+      },
+      "id": {
+        "column": "task"
+      },
+      "set": {
+        "stage": "building",
+        "refs.lane": "{lane}"
+      },
+      "stage_since": "started"
+    },
+    {
+      "name": "branches",
+      "kind": "git-branches",
+      "remote": "vps_personal",
+      "patterns": [
+        "fleet/*",
+        "land/*"
+      ],
+      "id": {
+        "regex": "^(?:fleet|land)/(?P<id>.+)$"
+      },
+      "set": {
+        "stage": "building"
+      },
+      "alias_only": false
+    }
+  ]
+}

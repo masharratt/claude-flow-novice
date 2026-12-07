@@ -1,6 +1,6 @@
 ---
 name: cfn-tasks
-version: 0.2.0
+version: 0.3.0
 tags: [fleet, tasks, ledger, reconciler]
 status: draft
 author: CFN Team
@@ -52,7 +52,20 @@ CT="$HOME/.claude/skills/cfn-tasks/cli/cfn-tasks"
 "$CT" list --batch B5 ; "$CT" list --group art
 "$CT" owner rename old-master mdtwii-master   # bulk owner/fallback rename across open tasks, event per field
 "$CT" reconcile [--act] [--json] [--quiet]   # dry by default; --quiet = one line per breach + summary
+"$CT" discover [--apply] [--source NAME] [--json]   # policy "discover" sources -> import path; dry by default
 ```
+
+## Discover
+Tasks are never seeded by hand: `discover` reads the policy `"discover"` sources and upserts through the import path (aliases, collisions held, one transaction per row). Example sources (MDTWII review files, handoff READY lines, lanes.tsv starts, fleet/land branches): `templates/policy.discover.example.json`.
+- Kinds: `file-glob` (one row per file; `match: {line: N|"any", regex}`, a file whose line does not match is not a row; `id: {from: filename|path|match, regex with (?P<id>)}`), `tsv` (header row; `id: {column}`, optional `where: {col: value}`), `json` (`select: "a.b"` to a list, or an object whose values get `_key`; `id: {field}`), `git-branches` (`remote`, `patterns`; one fetch per remote per run; `refs.branch`/`refs.sha` set from the tip; stage_since = tip commit date).
+- `set`: `stage` (a template, or a map looked up by any group/column value; `stage_key` names the group), `refs.<k>`, `title owner group plan_start plan_end estimate notes`. Templates `{name}` take named groups/columns/fields plus `{path} {name} {mtime}` (`{branch} {sha} {date}` for branches); a missing value is a row error `missing=[...]`.
+- `stage_since`: `"mtime"` (default) or a group/column/field name. Relative `glob`/`path` resolve from the repo root.
+- `alias_only: true`: enrich known tasks only; unknown ids print `SKIP` and are never created.
+- Stage rules: forward only, never to landed/dropped (a row error). A lower stage on the sha the task holds is held (`stage conflict`); on a sha the task never had it moves back (rework). A row carrying an older sha of the task (in ref_history) is stale and changes nothing. Terminal, blocked and parked tasks keep their stage. Several rows for one id in one source: the newest stage_since wins.
+- Every applied row writes a `discover` event with evidence `{source, path|ref, line}`; all its events have actor `discover:<source>`.
+- Output: `ADD|UPDATE|HELD|UNCHANGED|SKIP|ERROR|DEAD` lines, then `sources=N rows=N add=N update=N held=N unchanged=N errors=N skipped=N dead=N`. Exit 2 when a source reads zero rows after a run that had rows (dead; counts kept in `<ledger>.discover.json`, written only by `--apply`, last non-zero count kept), else 1 on held or errors (an unreadable source or failed fetch is an error, never dead), else 0. Unknown `--source` or an invalid source config exits 2.
+- Dry runs the whole pass in one rolled-back transaction (a missing ledger is read as empty, never created).
+- Policy `"discover_on_reconcile": true`: `reconcile --act` runs `discover --apply` first under the reconcile lock and prints `DISCOVER <summary>`; dry reconcile never discovers.
 
 ## Import evidence time
 Each seeded record needs `stage_since` (ISO or epoch) or `stage_since_from: {"file": "<path>"}` (that file's mtime at import time; relative paths resolve from the JSON file's directory; a missing file refuses the record). A record with neither is refused unless `--since-now` is passed, which seeds it at now and prints a `WARN` line: seeding at now hid every breach in the MDTWII dry trial.
@@ -103,4 +116,4 @@ Command protocol: stdin JSON task list, stdout `{task_id: {facts}}`; only `"land
 Watch tasks, L2 reassignment, action executor, handoff, digest, Gantt rendering (only `export --format gantt` rows), tmux/activity probes, rework detection.
 
 ## Tests
-`tests/test-cfn-tasks.sh` (AC1-AC10, batch B1: G1-G13, block/park, Gantt).
+`tests/test-cfn-tasks.sh` (AC1-AC10, batch B1: G1-G13, block/park, Gantt); `tests/test-cfn-tasks-discover.sh` (B2a discover: D1-D7).

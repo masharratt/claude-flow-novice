@@ -233,11 +233,16 @@ def _upsert_tx(conn, policy, repo, now, task_id, item, proof):
     stage = item.get("stage")
     if stage and stage != task["stage"]:
         blockers = _blockers(item) if stage == "blocked" else ()
+        evidence = item.get("evidence") if isinstance(item.get("evidence"), dict) else None
         changed |= bool(move(conn, policy, repo, now, task_id, stage, reason=item.get("reason"),
+                             evidence=evidence,
                              until=item.get("until"), blocked_by=blockers, proof=proof))
     elif "blocked_by" in item and task["stage"] == "blocked":
         changed |= reblock(conn, now, task_id, check_blockers(conn, item["blocked_by"]))
     return changed
 
 
-__all__ = ["import_json", "create_from_item", "evidence_time", "hold", "upsert"]
+hits = _hits            # discover.py shares the import path's alias and collision rules
+colliding = _colliding
+
+__all__ = ["import_json", "create_from_item", "evidence_time", "hold", "upsert", "hits", "colliding"]
