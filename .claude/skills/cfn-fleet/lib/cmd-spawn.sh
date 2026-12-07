@@ -764,6 +764,9 @@ main() {
   local _SPAWN_SET_LINES=""
   if [ "$no_tmux" -eq 0 ]; then
     _SPAWN_SET_LINES=$(fleet_engine_resolve_set "$engine") || exit "$?"
+    if [ "$(basename "$bin")" = "zai-fence.sh" ]; then
+      _SPAWN_SET_LINES="${_SPAWN_SET_LINES:+$_SPAWN_SET_LINES$'\n'}CFN_REPEAT_FIX_INBOX=$session_cwd/.claude-tmp/repeat-fix"
+    fi
   fi
 
   # Everything above is validation; from here the launch is real. Mark the

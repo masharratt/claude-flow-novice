@@ -263,8 +263,13 @@ cmd_spawn() {
   # probed 2026-11-16). They get the sandbox explicitly OFF plus the same
   # Edit/Write deny rules, no host probe, and no outbox (the fence gives them
   # a private /tmp).
-  local sbx_settings="" outbox="" sbx_q="" fenced=0 w
+  local sbx_settings="" outbox="" rf_inbox="" sbx_q="" fenced=0 w
   [ "$(basename "$bin")" = "zai-fence.sh" ] && fenced=1
+  if [ "$fenced" = 1 ]; then
+    local rf_top
+    rf_top=$(git -C "$cwd" rev-parse --show-toplevel 2>/dev/null) || rf_top=$(cd -P "$cwd" && pwd -P)
+    rf_inbox="$rf_top/.claude-tmp/repeat-fix"
+  fi
   if [ "$bin_kind" = claude ]; then
     for w in ${words[@]+"${words[@]}"}; do
       case "$w" in
@@ -298,6 +303,10 @@ cmd_spawn() {
   resolved=$(_ta_engine_resolve_set "$engine") || exit "$?"
   set_raw=$(_ta_engine_field "$engine" 4)
   [ -z "$outbox" ] || resolved="${resolved:+$resolved$'\n'}TMUX_AGENTS_OUTBOX=$outbox"
+  if [ -n "$rf_inbox" ]; then
+    resolved="${resolved:+$resolved$'\n'}CFN_REPEAT_FIX_INBOX=$rf_inbox"
+    [ "$dry_run" != 1 ] || echo "# pane env (launch script): CFN_REPEAT_FIX_INBOX=$rf_inbox"
+  fi
   # Per-project opt-in (.claude/cargo-target-root): lane gets its own target
   # dir off the root disk. Refuses (66) an unsafe root before any side effect.
   local cargo_line

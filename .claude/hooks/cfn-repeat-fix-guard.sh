@@ -22,6 +22,16 @@
 #       (src/a.ts:42) or a quoted log line ("expected 3, got 2", >=10 chars).
 #       Appended to <state>/<scope>/audit.log. Without --session: uses
 #       $CFN_REPEAT_FIX_SESSION, else the only armed scope.
+#       In a sandboxed lane where STATE_ROOT is read-only, falls back to
+#       queueing the note in INBOX ($CFN_REPEAT_FIX_INBOX, else
+#       $TMUX_AGENTS_OUTBOX/repeat-fix) at $INBOX/<scope>.note (mode 0600,
+#       atomic tmp+mv, single tab-separated line:
+#       v1<TAB><scope><TAB><epoch><TAB><note>, tabs/newlines in note mapped
+#       to spaces). The unsandboxed hook applies the note on the next hook
+#       event (including the --root-cause Bash call's PostToolUse) only if
+#       both filename scope and field scope equal the payload scope, age is
+#       within CFN_REPEAT_FIX_INBOX_TTL_S (default 3600s), and validate_note
+#       passes; invalid or stale notes are renamed to <scope>.note.rejected.
 #   cfn-repeat-fix-guard.sh --classify "<command>"
 #       Exit 0 and print the normalised test key if <command> is a test run.
 #
@@ -45,6 +55,9 @@ MIN_NOTE_CHARS="${CFN_REPEAT_FIX_MIN_NOTE_CHARS:-40}"
 TTL_DAYS="${CFN_REPEAT_FIX_TTL_DAYS:-7}"             # prune scope dirs idle longer
 TAIL_BYTES="${CFN_REPEAT_FIX_TAIL_BYTES:-16384}"      # output tail scanned for pass/fail
 STATE_ROOT="${CFN_REPEAT_FIX_STATE_ROOT:-${XDG_RUNTIME_DIR:-/tmp}/cfn-guards/repeat-fix}"
+INBOX="${CFN_REPEAT_FIX_INBOX:-${TMUX_AGENTS_OUTBOX:+$TMUX_AGENTS_OUTBOX/repeat-fix}}"
+INBOX_TTL_S="${CFN_REPEAT_FIX_INBOX_TTL_S:-3600}"
+[[ "$INBOX_TTL_S" =~ ^[0-9]+$ ]] || INBOX_TTL_S=3600
 NIGHT_FLAG="${CFN_NIGHT_MODE_DIR:-$HOME/.claude}/.night-mode-active"
 SELF='$HOME/.claude/hooks/cfn-repeat-fix-guard.sh'
 
@@ -114,9 +127,43 @@ emit_context() { # emit_context <event> <text>
     jq -nc --arg e "$1" --arg m "$2" '{hookSpecificOutput:{hookEventName:$e, additionalContext:$m}}'
 }
 
+inbox_hint() {
+    local target="${INBOX:-\$TMUX_AGENTS_OUTBOX/repeat-fix}"
+    printf '(In a sandboxed lane this queues the note in %s; the hook applies it.)' "$target"
+}
+
 # --- CLI: --root-cause ---------------------------------------------------------------
+validate_note() { # validate_note <note>
+    local note="$1" missing=() n
+    n=${#note}
+    [ "$n" -ge "$MIN_NOTE_CHARS" ] || missing+=("length ${n}<${MIN_NOTE_CHARS} chars")
+    if ! [[ "$note" =~ [A-Za-z0-9_./-]+\.[A-Za-z0-9]+:[0-9]+ ]] \
+       && ! printf '%s' "$note" | grep -qE "\"[^\"]{10,}\"|'[^']{10,}'|\`[^\`]{10,}\`"; then
+        missing+=("evidence: a file:line like src/a.ts:42, or a quoted log line of 10+ chars")
+    fi
+    if [ "${#missing[@]}" -gt 0 ]; then
+        local IFS='; '
+        echo "REJECTED root-cause note: missing=[${missing[*]}] unexpected=[]" >&2
+        echo "Name the root cause with evidence, then retry. Guard stays armed." >&2
+        return 3
+    fi
+    return 0
+}
+
+DISARMED_ARMED_LIST=""
+disarm_scope() { # disarm_scope <dir> <note> <source>
+    local d="$1" note="$2" source="$3" armed_list clean
+    ensure_scope "$d" || return 1
+    armed_list=$(list_csv "$d/armed")
+    DISARMED_ARMED_LIST="$armed_list"
+    clean=$(printf '%s' "$note" | tr '\n\r\t' '   ')
+    audit "$d" "root-cause source=${source} armed=[${armed_list}] note=${clean}" 2>/dev/null || return 1
+    rm -f -- "$d/armed" "$d/edits" 2>/dev/null || return 1
+    return 0
+}
+
 root_cause() {
-    local note="" scope="${CFN_REPEAT_FIX_SESSION:-}" d missing=() n armed_list
+    local note="" scope="${CFN_REPEAT_FIX_SESSION:-}" d
     while [ $# -gt 0 ]; do
         case "$1" in
             --root-cause) note="${2:-}"; shift 2 || shift ;;
@@ -135,24 +182,82 @@ root_cause() {
         scope="${candidates[0]}"
     fi
     scope=$(sanitize "$scope")
-    n=${#note}
-    [ "$n" -ge "$MIN_NOTE_CHARS" ] || missing+=("length ${n}<${MIN_NOTE_CHARS} chars")
-    if ! [[ "$note" =~ [A-Za-z0-9_./-]+\.[A-Za-z0-9]+:[0-9]+ ]] \
-       && ! printf '%s' "$note" | grep -qE "\"[^\"]{10,}\"|'[^']{10,}'|\`[^\`]{10,}\`"; then
-        missing+=("evidence: a file:line like src/a.ts:42, or a quoted log line of 10+ chars")
-    fi
-    if [ "${#missing[@]}" -gt 0 ]; then
-        local IFS='; '
-        echo "REJECTED root-cause note: missing=[${missing[*]}] unexpected=[]" >&2
-        echo "Name the root cause with evidence, then retry. Guard stays armed." >&2
-        return 3
-    fi
+    validate_note "$note" || return $?
     d=$(scope_dir "$scope")
-    ensure_scope "$d" || return 1
-    armed_list=$(list_csv "$d/armed")
-    audit "$d" "root-cause armed=[${armed_list}] note=$(printf '%s' "$note" | tr '\n\t' '  ')" || return 1
-    rm -f -- "$d/armed" "$d/edits"
-    echo "cfn-repeat-fix-guard: root cause recorded for scope ${scope}; disarmed (was armed=[${armed_list}])."
+    if disarm_scope "$d" "$note" cli; then
+        echo "cfn-repeat-fix-guard: root cause recorded for scope ${scope}; disarmed (was armed=[${DISARMED_ARMED_LIST}])."
+        return 0
+    fi
+    if [ -n "$INBOX" ]; then
+        local note_path="$INBOX/${scope}.note" epoch clean
+        epoch="${EPOCHSECONDS:-$(date +%s)}"
+        clean=$(printf '%s' "$note" | tr '\n\r\t' '   ')
+        if (
+            umask 077
+            mkdir -p -m 700 "$INBOX" || exit 1
+            tmp_path=$(mktemp "$INBOX/.${scope}.note.XXXXXX") || exit 1
+            chmod 600 "$tmp_path" || { rm -f -- "$tmp_path"; exit 1; }
+            printf 'v1\t%s\t%s\t%s\n' "$scope" "$epoch" "$clean" > "$tmp_path" || { rm -f -- "$tmp_path"; exit 1; }
+            mv -f -- "$tmp_path" "$note_path" || { rm -f -- "$tmp_path"; exit 1; }
+        ); then
+            echo "cfn-repeat-fix-guard: root cause queued for scope ${scope} at ${note_path}; the hook applies it on this tool call's result."
+            return 0
+        fi
+        echo "cfn-repeat-fix-guard: cannot write ${d} or inbox ${INBOX}" >&2
+        return 1
+    fi
+    echo "cfn-repeat-fix-guard: cannot write ${d} and no inbox (set CFN_REPEAT_FIX_INBOX or TMUX_AGENTS_OUTBOX)" >&2
+    return 1
+}
+
+INBOX_REJECTED_MSG=""
+apply_inbox() { # apply_inbox <scope> <event>
+    local scope="$1" event="$2"
+    INBOX_REJECTED_MSG=""
+    [ -n "$INBOX" ] || return 0
+    local note_path="$INBOX/${scope}.note"
+    [ -f "$note_path" ] || return 0
+
+    local reject_why="" line="" ver="" fscope="" epoch="" note="" rest="" tab=$'\t' now age val_err d
+    if [ -L "$note_path" ]; then
+        reject_why="symlink note refused"
+    else
+        IFS= read -r line < "$note_path" || [ -n "$line" ] || line=""
+        if [[ "$line" == *"$tab"*"$tab"*"$tab"* ]]; then
+            ver="${line%%"$tab"*}"; rest="${line#*"$tab"}"
+            fscope="${rest%%"$tab"*}"; rest="${rest#*"$tab"}"
+            epoch="${rest%%"$tab"*}"; note="${rest#*"$tab"}"
+        fi
+        if [ "$ver" != "v1" ]; then
+            reject_why="unsupported format version '${ver:-empty}' (want v1)"
+        elif [ "$fscope" != "$scope" ]; then
+            reject_why="scope mismatch (file=${scope}, field=${fscope:-empty})"
+        elif ! [[ "$epoch" =~ ^[0-9]+$ ]]; then
+            reject_why="invalid timestamp '${epoch:-empty}'"
+        else
+            now="${EPOCHSECONDS:-$(date +%s)}"
+            age=$(( now - epoch ))
+            if [ "$age" -gt "$INBOX_TTL_S" ]; then
+                reject_why="stale note (age ${age}s > ttl ${INBOX_TTL_S}s)"
+            elif [ "$age" -lt -300 ]; then
+                reject_why="timestamp too far in the future (${age}s)"
+            elif ! val_err=$(validate_note "$note" 2>&1); then
+                reject_why=$(printf '%s' "$val_err" | tr '\n' ' ')
+            fi
+        fi
+    fi
+
+    if [ -n "$reject_why" ]; then
+        mv -f -- "$note_path" "${note_path}.rejected" 2>/dev/null || rm -f -- "$note_path" 2>/dev/null || true
+        INBOX_REJECTED_MSG="Inbox note rejected: ${reject_why}"
+        emit_context "$event" "REPEAT-FIX GUARD: inbox note rejected (${reject_why}). Guard stays armed."
+        return 0
+    fi
+
+    d=$(scope_dir "$scope")
+    disarm_scope "$d" "$note" inbox || return 1
+    rm -f -- "$note_path" 2>/dev/null || true
+    emit_context "$event" "REPEAT-FIX GUARD: root cause applied from inbox; disarmed (was armed=[${DISARMED_ARMED_LIST}])."
     return 0
 }
 
@@ -192,7 +297,7 @@ on_bash() { # on_bash <raw> <event> <scope> <exitcode> <interrupted>
         { cat "$d/edits"; cat "$d/armed" 2>/dev/null || true; } | sort -u > "$d/armed.tmp" && mv -f "$d/armed.tmp" "$d/armed" || return 1
         armed_now=$(list_csv "$d/armed")
         audit "$d" "armed key=[$key] edited=[$(list_csv "$d/edits")]" || return 1
-        emit_context "$event" "REPEAT-FIX GUARD ARMED: '$key' failed, files were edited, and the same test still fails. One fix has failed. armed=[${armed_now}]. Edits to these files are now blocked. Before editing again, name the root cause with evidence (a file:line or a quoted log line); never repeat the same method. Disarm: bash ${SELF} --root-cause \"<note>\" --session ${scope}  (or get the test passing)."
+        emit_context "$event" "REPEAT-FIX GUARD ARMED: '$key' failed, files were edited, and the same test still fails. One fix has failed. armed=[${armed_now}]. Edits to these files are now blocked. Before editing again, name the root cause with evidence (a file:line or a quoted log line); never repeat the same method. Disarm: bash ${SELF} --root-cause \"<note>\" --session ${scope}  (or get the test passing). $(inbox_hint)"
     fi
     printf '%s\t%s\n' "$res" "$key" > "$d/last.tmp" && mv -f "$d/last.tmp" "$d/last" || return 1
     rm -f -- "$d/edits"
@@ -216,14 +321,18 @@ on_pre_edit() { # on_pre_edit <scope> <file>
     grep -qFx -- "$f" "$d/armed" 2>/dev/null || return 0
     armed_list=$(list_csv "$d/armed")
     [ -f "$NIGHT_FLAG" ] && night=$'\nNight mode: no user is needed. Write the note yourself and continue.'
-    local msg="BLOCKED by repeat-fix guard: one fix already failed on these files. armed=[${armed_list}] target=[${f}]
+    local rejected_line="" hint msg
+    [ -n "$INBOX_REJECTED_MSG" ] && rejected_line=$'\n'"${INBOX_REJECTED_MSG}"
+    hint=$(inbox_hint)
+    msg="BLOCKED by repeat-fix guard: one fix already failed on these files. armed=[${armed_list}] target=[${f}]
 A test failed, files were edited, and the same test still failed (count 2 fails, threshold 2).
 Name the root cause with evidence before editing again; never repeat the same method.
   1. Trace the failure: read the failing output and the code path it names.
   2. Record it (>=${MIN_NOTE_CHARS} chars, cite a file:line or a quoted log line):
      bash ${SELF} --root-cause \"<cause, with evidence>\" --session ${scope}
+     ${hint}
   3. Then edit, using a method that follows from that cause.
-A passing test run also disarms. Unrelated files are not blocked.${night}"
+A passing test run also disarms. Unrelated files are not blocked.${night}${rejected_line}"
     if [ "$MODE" = warn ]; then
         emit_context PreToolUse "$msg"
         return 0
@@ -256,6 +365,8 @@ main() {
     scope=$(sanitize "$session")
     [ -n "$agent" ] && scope="${scope}__$(sanitize "$agent")"
     if [ -n "$file" ] && [ "${file#/}" = "$file" ] && [ -n "$cwd" ]; then file="$cwd/$file"; fi
+
+    apply_inbox "$scope" "$event" || return 1
 
     case "$event:$tool" in
         PostToolUse:Bash|PostToolUseFailure:Bash) on_bash "$raw" "$event" "$scope" "$code" "$intr" ;;

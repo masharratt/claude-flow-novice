@@ -18,7 +18,8 @@ source "$ROOT/.claude/hooks/cfn-hook-budget.sh" || exit 1     # cfn_now_ms
 
 TMP=$(mktemp -d "${TMPDIR:-/tmp}/repeat-fix-test-XXXXXX") || exit 1
 export CFN_REPEAT_FIX_STATE_ROOT="$TMP/state"
-unset CFN_REPEAT_FIX_GUARD CFN_REPEAT_FIX_MIN_NOTE_CHARS CFN_REPEAT_FIX_SESSION 2>/dev/null || true
+unset CFN_REPEAT_FIX_GUARD CFN_REPEAT_FIX_MIN_NOTE_CHARS CFN_REPEAT_FIX_SESSION \
+      CFN_REPEAT_FIX_INBOX CFN_REPEAT_FIX_INBOX_TTL_S TMUX_AGENTS_OUTBOX 2>/dev/null || true
 
 PASS=0; FAIL=0
 ok(){ echo "PASS: $1"; PASS=$((PASS+1)); }
@@ -215,6 +216,123 @@ for _ in 1 2 3 4 5; do
     for d in $((t1 - t0)) $((t2 - t1)); do [ "$d" -gt "$MAX" ] && MAX=$d; done
 done
 [ "$MAX" -lt 1000 ] && ok "slowest call ${MAX}ms < 1000ms" || no "slowest call ${MAX}ms >= 1000ms"
+
+# 13. lane-writable inbox (sandboxed lane disarm) --------------------------------------
+# Helper to arm a scope on /p/src/widget.sh
+arm_scope() {
+    local s="$1"
+    hook "$(bash_run "$s" "$T1" "$FAILOUT")"
+    hook "$(edit_evt Post "$s" /p/src/widget.sh)"
+    hook "$(bash_run "$s" "$T1" "$FAILOUT")"
+}
+file_mode() { stat -c '%a' "$1" 2>/dev/null || stat -f '%Lp' "$1" 2>/dev/null; }
+
+# 13.1 Read-only state + TMUX_AGENTS_OUTBOX -> queued note file, mode 600, v1 format
+S=s-inbox
+arm_scope "$S"
+grep -q "queues the note" "$TMP/out.txt" && ok "arm message mentions lane inbox queueing" || no "arm msg lacks inbox hint: $(cat "$TMP/out.txt")"
+hook "$(edit_evt Pre "$S" /p/src/widget.sh)"; RC=$?
+[ "$RC" -eq 2 ] && grep -q "queues the note" "$TMP/err.txt" && ok "block message mentions lane inbox queueing" || no "block msg lacks inbox hint: rc=$RC err=$(cat "$TMP/err.txt")"
+chmod -R a-w "$CFN_REPEAT_FIX_STATE_ROOT"
+TMUX_AGENTS_OUTBOX="$TMP/ob" "$GUARD" --root-cause "$NOTE" --session "$S" >"$TMP/out.txt" 2>"$TMP/err.txt"; RC=$?
+[ "$RC" -eq 0 ] && ok "ro state + outbox: --root-cause exits 0" || no "ro state + outbox: rc=$RC out=$(cat "$TMP/out.txt") err=$(cat "$TMP/err.txt")"
+grep -q "queued" "$TMP/out.txt" && ok "ro state + outbox: stdout says queued" || no "ro state + outbox: stdout missing queued: $(cat "$TMP/out.txt")"
+NFILE="$TMP/ob/repeat-fix/${S}.note"
+[ -f "$NFILE" ] && ok "ro state + outbox: note file created at \$TMUX_AGENTS_OUTBOX/repeat-fix/S.note" || no "note file missing: $NFILE"
+if [ -f "$NFILE" ]; then
+    M=$(file_mode "$NFILE")
+    [ "$M" = "600" ] && ok "ro state + outbox: note file mode is 600" || no "note file mode=$M (want 600)"
+    HEAD_TAB=$(printf 'v1\t%s\t' "$S")
+    case "$(cat "$NFILE")" in
+        "$HEAD_TAB"*) ok "ro state + outbox: note starts with v1<TAB>S<TAB>" ;;
+        *) no "note format wrong: $(cat "$NFILE")" ;;
+    esac
+fi
+
+# 13.2 Apply on PreToolUse Edit after state is writable again (unsandboxed hook)
+chmod -R u+w "$CFN_REPEAT_FIX_STATE_ROOT"
+TMUX_AGENTS_OUTBOX="$TMP/ob" hook "$(edit_evt Pre "$S" /p/src/widget.sh)"; RC=$?
+[ "$RC" -eq 0 ] && ok "inbox apply: PreToolUse Edit exits 0 (allowed)" || no "inbox apply: rc=$RC out=$(cat "$TMP/out.txt") err=$(cat "$TMP/err.txt")"
+[ ! -e "$CFN_REPEAT_FIX_STATE_ROOT/$S/armed" ] && ok "inbox apply: armed file removed" || no "inbox apply: armed still exists"
+grep -q "source=inbox" "$CFN_REPEAT_FIX_STATE_ROOT/$S/audit.log" 2>/dev/null && ok "inbox apply: audit.log has source=inbox" || no "inbox apply: audit.log missing source=inbox: $(cat "$CFN_REPEAT_FIX_STATE_ROOT/$S/audit.log" 2>/dev/null)"
+[ ! -e "$NFILE" ] && ok "inbox apply: note file deleted" || no "inbox apply: note file left behind"
+grep -q "applied from inbox" "$TMP/out.txt" && ok "inbox apply: stdout has 'applied from inbox'" || no "inbox apply: stdout missing 'applied from inbox': $(cat "$TMP/out.txt")"
+
+# 13.2b PostToolUse:Bash applies inbox note immediately on --root-cause tool result
+S=s-inbox-bash
+arm_scope "$S"
+chmod -R a-w "$CFN_REPEAT_FIX_STATE_ROOT"
+CFN_REPEAT_FIX_INBOX="$TMP/ob-bash" "$GUARD" --root-cause "$NOTE" --session "$S" >"$TMP/out.txt" 2>"$TMP/err.txt"; RC=$?
+chmod -R u+w "$CFN_REPEAT_FIX_STATE_ROOT"
+[ "$RC" -eq 0 ] && [ -f "$TMP/ob-bash/${S}.note" ] && ok "CFN_REPEAT_FIX_INBOX: queues note" || no "CFN_REPEAT_FIX_INBOX queue failed rc=$RC"
+CFN_REPEAT_FIX_INBOX="$TMP/ob-bash" hook "$(bash_run "$S" "bash \$HOME/.claude/hooks/cfn-repeat-fix-guard.sh --root-cause \"...\" --session $S" "queued" 0)"; RC=$?
+[ "$RC" -eq 0 ] && grep -q "applied from inbox" "$TMP/out.txt" && [ ! -e "$CFN_REPEAT_FIX_STATE_ROOT/$S/armed" ] && [ ! -e "$TMP/ob-bash/${S}.note" ] \
+    && ok "PostToolUse:Bash applies inbox note at once" || no "PostToolUse:Bash apply failed rc=$RC out=$(cat "$TMP/out.txt")"
+
+# 13.3 Cross-scope safety
+S=s-xscope
+S2=s-xscope2
+arm_scope "$S"
+arm_scope "$S2"
+mkdir -p "$TMP/ob-x/repeat-fix"
+NOW=$(date +%s)
+printf 'v1\tOTHER\t%s\t%s\n' "$NOW" "$NOTE" > "$TMP/ob-x/repeat-fix/${S}.note"
+TMUX_AGENTS_OUTBOX="$TMP/ob-x" hook "$(edit_evt Pre "$S" /p/src/widget.sh)"; RC=$?
+[ "$RC" -eq 2 ] && ok "cross-scope: S.note with scope field OTHER stays blocked (rc=2)" || no "cross-scope: rc=$RC (want 2)"
+[ -s "$CFN_REPEAT_FIX_STATE_ROOT/$S/armed" ] && ok "cross-scope: S remains armed" || no "cross-scope: S was disarmed"
+[ -f "$TMP/ob-x/repeat-fix/${S}.note.rejected" ] && [ ! -e "$TMP/ob-x/repeat-fix/${S}.note" ] \
+    && ok "cross-scope: mismatched note renamed to .rejected" || no "cross-scope: note not renamed to .rejected"
+
+printf 'v1\t%s\t%s\t%s\n' "$S2" "$NOW" "$NOTE" > "$TMP/ob-x/repeat-fix/${S2}.note"
+TMUX_AGENTS_OUTBOX="$TMP/ob-x" hook "$(edit_evt Pre "$S" /p/src/widget.sh)"; RC=$?
+[ "$RC" -eq 2 ] && [ -s "$CFN_REPEAT_FIX_STATE_ROOT/$S2/armed" ] && [ -f "$TMP/ob-x/repeat-fix/${S2}.note" ] \
+    && ok "cross-scope: S2.note in S's inbox does not disarm S2 when S's hook runs" || no "cross-scope: S2 affected when S hook ran"
+hook "$(edit_evt Pre "$S2" /p/src/widget.sh)"; RC=$?
+[ "$RC" -eq 2 ] && ok "cross-scope: S2 still blocked on its own edit" || no "cross-scope: S2 unblocked rc=$RC"
+
+# 13.4 Invalid note in inbox (no evidence)
+S=s-badnote
+arm_scope "$S"
+mkdir -p "$TMP/ob-bad"
+printf 'v1\t%s\t%s\t%s\n' "$S" "$NOW" "the widget breaks because the parser handles empty input wrong somewhere" > "$TMP/ob-bad/${S}.note"
+CFN_REPEAT_FIX_INBOX="$TMP/ob-bad" hook "$(edit_evt Pre "$S" /p/src/widget.sh)"; RC=$?
+[ "$RC" -eq 2 ] && ok "invalid inbox note: stays blocked (rc=2)" || no "invalid inbox note: rc=$RC (want 2)"
+[ -f "$TMP/ob-bad/${S}.note.rejected" ] && [ ! -e "$TMP/ob-bad/${S}.note" ] \
+    && ok "invalid inbox note: renamed to .rejected" || no "invalid inbox note: not renamed .rejected"
+if grep -q "missing=" "$TMP/out.txt" && grep -q "evidence" "$TMP/out.txt"; then
+    ok "invalid inbox note: rejection reason in output"
+else
+    no "invalid inbox note: rejection reason missing from stdout: out=$(cat "$TMP/out.txt") err=$(cat "$TMP/err.txt")"
+fi
+
+# 13.5 Stale note (epoch at now - 7200)
+S=s-stale-note
+arm_scope "$S"
+mkdir -p "$TMP/ob-stale"
+OLD=$((NOW - 7200))
+printf 'v1\t%s\t%s\t%s\n' "$S" "$OLD" "$NOTE" > "$TMP/ob-stale/${S}.note"
+CFN_REPEAT_FIX_INBOX="$TMP/ob-stale" hook "$(edit_evt Pre "$S" /p/src/widget.sh)"; RC=$?
+[ "$RC" -eq 2 ] && ok "stale inbox note: stays blocked (rc=2)" || no "stale inbox note: rc=$RC (want 2)"
+[ -f "$TMP/ob-stale/${S}.note.rejected" ] && [ ! -e "$TMP/ob-stale/${S}.note" ] \
+    && ok "stale inbox note: renamed to .rejected" || no "stale inbox note: not renamed .rejected"
+grep -qi "stale" "$TMP/out.txt" && ok "stale inbox note: stale reason in output" || no "stale inbox note: stale reason missing from stdout: out=$(cat "$TMP/out.txt")"
+
+# 13.6 No inbox and read-only state: CLI exits 1 with 'cannot write'
+S=s-noinbox
+arm_scope "$S"
+chmod -R a-w "$CFN_REPEAT_FIX_STATE_ROOT"
+env -u TMUX_AGENTS_OUTBOX -u CFN_REPEAT_FIX_INBOX CFN_REPEAT_FIX_STATE_ROOT="$CFN_REPEAT_FIX_STATE_ROOT" \
+    "$GUARD" --root-cause "$NOTE" --session "$S" >"$TMP/out.txt" 2>"$TMP/err.txt"; RC=$?
+chmod -R u+w "$CFN_REPEAT_FIX_STATE_ROOT"
+[ "$RC" -eq 1 ] && grep -q "cannot write" "$TMP/err.txt" \
+    && ok "no inbox + ro state: exits 1 with 'cannot write'" || no "no inbox + ro state: rc=$RC err=$(cat "$TMP/err.txt")"
+
+# 13.7 Regression: writable CLI path records source=cli and disarms
+S=s-cli-reg
+arm_scope "$S"
+"$GUARD" --root-cause "$NOTE" --session "$S" >"$TMP/out.txt" 2>"$TMP/err.txt"; RC=$?
+[ "$RC" -eq 0 ] && [ ! -e "$CFN_REPEAT_FIX_STATE_ROOT/$S/armed" ] && grep -q "source=cli" "$CFN_REPEAT_FIX_STATE_ROOT/$S/audit.log" \
+    && ok "regression: writable CLI path disarms with source=cli" || no "regression: rc=$RC log=$(cat "$CFN_REPEAT_FIX_STATE_ROOT/$S/audit.log" 2>/dev/null)"
 
 echo
 echo "repeat-fix-guard: $PASS passed, $FAIL failed"

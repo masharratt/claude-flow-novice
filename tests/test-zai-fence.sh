@@ -906,10 +906,10 @@ test_allow_rev_1_env_allowlist(){
   linux_only test_allow_rev_1_env_allowlist || return 0
   local v="fake-$RANDOM-$RANDOM-$$" leaked
   PROBE='echo PROBE_RAN; env'
-  fence_run "$FENCE" FAKE_SVC_TOKEN="$v" N8N_NOTION_MCP_TOKEN="$v" TYPESAFE_API_KEY="$v" _ANTHROPIC_AUTH_TOKEN="$v" CLAUDE_CODE_MESSAGING_TOKEN="$v" FLEET_ZAI_TOKEN="$v" ANTHROPIC_BASE_URL=https://api.z.ai/api/anthropic
+  fence_run "$FENCE" FAKE_SVC_TOKEN="$v" N8N_NOTION_MCP_TOKEN="$v" TYPESAFE_API_KEY="$v" _ANTHROPIC_AUTH_TOKEN="$v" CLAUDE_CODE_MESSAGING_TOKEN="$v" FLEET_ZAI_TOKEN="$v" ANTHROPIC_BASE_URL=https://api.z.ai/api/anthropic CFN_REPEAT_FIX_INBOX="$FENCE/.claude-tmp/repeat-fix"
   leaked=$(grep -F "$v" <<<"$OUT" | cut -d= -f1 | tr '\n' ' ')
-  if grep -q PROBE_RAN <<<"$OUT" && [ -z "$leaked" ] && grep -q '^ANTHROPIC_BASE_URL=https://api.z.ai' <<<"$OUT"; then ok "test_allow_rev_1_env_allowlist"
-  else no "test_allow_rev_1_env_allowlist: leaked=[$leaked] base_url=$(grep -c '^ANTHROPIC_BASE_URL=' <<<"$OUT")"; fi
+  if grep -q PROBE_RAN <<<"$OUT" && [ -z "$leaked" ] && grep -q '^ANTHROPIC_BASE_URL=https://api.z.ai' <<<"$OUT" && grep -qxF "CFN_REPEAT_FIX_INBOX=$FENCE/.claude-tmp/repeat-fix" <<<"$OUT"; then ok "test_allow_rev_1_env_allowlist"
+  else no "test_allow_rev_1_env_allowlist: leaked=[$leaked] base_url=$(grep -c '^ANTHROPIC_BASE_URL=' <<<"$OUT") rf_inbox=$(grep -c '^CFN_REPEAT_FIX_INBOX=' <<<"$OUT")"; fi
 }
 
 # rev 2: git metadata the HOST runs later is read-only: worktree .git pointer,
