@@ -448,6 +448,42 @@ test_d10_validation() {
     has "$OUT" "invalid ref note" "D10 ref value validated by name rules"
 }
 
+# ---------------------------------------------------------------- D11
+test_d11_latest_per_id_and_conflict_collision() {
+    log_step "D11 GIVEN a non-sha TSV with two stages for one id at different times"
+    fresh_env d11
+    printf 'task\tstage\tat\nZZ-N1\tbuilding\t%s\nZZ-N1\treview\t%s\n' \
+        "$((T0 + 100))" "$((T0 + 200))" > "$T/events.tsv"
+    policy '[{"name":"ev","kind":"tsv","path":"'"$T"'/events.tsv","id":{"column":"task"},"set":{"stage":"{stage}"},"stage_since":"at"}]'
+    at 1000; ct discover --apply
+    eq 0 "$RC" "D11 non-sha multi-row exits 0 (newest stage_since wins)"
+    eq review "$(stage_of ZZ-N1)" "D11 newest stage wins when rows carry no sha"
+    has "$OUT" "held=0" "D11 non-sha rows are not held as verdict conflict"
+
+    log_step "D11 GIVEN PASS and FAIL on the same sha with differing hex case"
+    local sha_up=${SHA_A^^}
+    review zz-case REVIEW_ZZ-CASE_OPUS.md "PASS $sha_up" 100
+    review zz-case REVIEW_ZZ-CASE_SONNET.md "FAIL $SHA_A" 200
+    local rev_ci='{"name":"reviews","kind":"file-glob","glob":"'"$T"'/trials/*/REVIEW_*.md","match":{"line":1,"regex":"^(?P<verdict>PASS|FAIL) (?P<sha>[0-9a-fA-F]{40})$"},"id":{"from":"filename","regex":"REVIEW_(?P<id>.+?)_(OPUS|SONNET)\\.md$"},"set":{"stage":{"PASS":"passed","FAIL":"building"},"refs.sha":"{sha}"},"stage_since":"mtime"}'
+    policy "[$rev_ci]"
+    at 2000; ct discover --apply
+    eq 1 "$RC" "D11 case-different sha verdict conflict exits 1"
+    has "$OUT" "held=2" "D11 both case-different rows held"
+    eq "" "$(stage_of ZZ-CASE)" "D11 no task created on case-different verdict conflict"
+
+    log_step "D11 GIVEN verdict conflict on task id plus an alias row for the same task in one source"
+    rm -rf "$T/trials"
+    ct add ZZ-ALIAS-HOST --title host --stage building --alias zz-alias-alt
+    review zz-h REVIEW_ZZ-ALIAS-HOST_OPUS.md "PASS $SHA_A" 100
+    review zz-h REVIEW_ZZ-ALIAS-HOST_SONNET.md "FAIL $SHA_A" 200
+    review zz-h REVIEW_ZZ-ALIAS-ALT_OPUS.md "PASS $SHA_B" 300
+    policy "[$rev_ci]"
+    at 3000; ct discover --apply
+    eq 1 "$RC" "D11 verdict conflict + alias row exits 1"
+    eq building "$(stage_of ZZ-ALIAS-HOST)" "D11 alias row does not bypass verdict conflict on same task"
+    has "$OUT" "held=3" "D11 conflict rows and colliding alias row all held"
+}
+
 test_d1_file_glob_dry_then_apply
 test_d2_stage_rules
 test_d3_tsv_aliases_alias_only
@@ -458,4 +494,5 @@ test_d7_reconcile_hook_and_example
 test_d8_reviews_and_branches_together
 test_d9_conflicting_verdicts
 test_d10_validation
+test_d11_latest_per_id_and_conflict_collision
 print_test_summary

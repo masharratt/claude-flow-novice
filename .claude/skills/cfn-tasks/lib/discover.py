@@ -83,8 +83,9 @@ def latest_per_id(rows):
         for row in group[1:]:
             if row["item"]["stage_since"] >= newest["item"]["stage_since"]:
                 newest = row
-        same = [r for r in group if _sha(r) == _sha(newest)]
-        if len({r["item"].get("stage") for r in same}) > 1:
+        newest_sha = (_sha(newest) or "").lower()
+        same = [r for r in group if newest_sha and (_sha(r) or "").lower() == newest_sha]
+        if len({r["item"].get("stage") for r in same if r["item"].get("stage")}) > 1:
             conflicts += same
         else:
             kept.append(newest)
@@ -236,7 +237,11 @@ def _source(conn, policy, repo, now, source, state, fetch_errors, counts, lines)
         importer.hold(conn, now, str(row["id"]).strip(), row["item"], f"discover:{name}", "verdict conflict")
         counts["held"] += 1
         lines.append(f"HELD {row['id']} source={name} reason=verdict conflict sha={_sha(row)}")
+    conflict_tasks = {t for r in conflicts for t in importer.hits(conn, str(r["id"]).strip(), r["item"])}
     colliding = importer.colliding(conn, [r["item"] for r in rows])
+    if conflict_tasks:
+        colliding |= {i for i, r in enumerate(rows)
+                      if importer.hits(conn, str(r["id"]).strip(), r["item"]) & conflict_tasks}
     for i, row in enumerate(rows):
         try:
             action, detail = apply_row(conn, policy, repo, now, source, row, i in colliding)
