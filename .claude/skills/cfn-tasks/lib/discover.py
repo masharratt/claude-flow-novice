@@ -96,17 +96,49 @@ def _seen_shas(conn, task_id):
     return {r[0] for r in conn.execute("SELECT value FROM ref_history WHERE task_id=? AND key='sha'", (task_id,))}
 
 
-def relation(repo, base, sha):
-    """How sha relates to base: "descendant", "equal-patch", "other", or None (undecidable)."""
-    if not (valid_sha(base) and valid_sha(sha)):
+def _commit_sha(repo, sha):
+    """Full 40-hex commit sha if sha resolves to a commit in repo, else None."""
+    if not valid_sha(sha):
         return None
-    rc = git(repo, "merge-base", "--is-ancestor", base, sha, check=False).returncode
+    proc = git(repo, "rev-parse", "--verify", "-q", f"{sha}^{{commit}}", check=False)
+    return proc.stdout.strip().lower() if proc.returncode == 0 and proc.stdout.strip() else None
+
+
+def _is_stale_sha(conn, repo, task_id, sha, current):
+    """True when sha matches an older sha in ref_history (and not the task's current sha)."""
+    sha_low, cur_low = sha.lower(), (current or "").lower()
+    if sha_low == cur_low:
+        return False
+    seen = _seen_shas(conn, task_id)
+    if not seen:
+        return False
+    full_sha = _commit_sha(repo, sha)
+    full_cur = _commit_sha(repo, current) if current else None
+    if full_sha and full_cur and full_sha == full_cur:
+        return False
+    if any(s.lower() == sha_low for s in seen):
+        return True
+    if full_sha:
+        return any(_commit_sha(repo, s) == full_sha for s in seen if s.lower() != cur_low)
+    return False
+
+
+def relation(repo, base, sha):
+    """How sha relates to base: "same", "descendant", "equal-patch", "other", or None (undecidable)."""
+    full_base, full_sha = _commit_sha(repo, base), _commit_sha(repo, sha)
+    if not (full_base and full_sha):
+        return None
+    if full_base == full_sha:
+        return "same"
+    rc = git(repo, "merge-base", "--is-ancestor", full_base, full_sha, check=False).returncode
     if rc == 0:
         return "descendant"
     if rc != 1:
         return None
+    if git(repo, "merge-base", "--is-ancestor", full_sha, full_base, check=False).returncode == 0:
+        return "other"
     try:
-        a, b = _patch_ids(repo, ["diff-tree", "-p", base]), _patch_ids(repo, ["diff-tree", "-p", sha])
+        a, b = _patch_ids(repo, ["diff-tree", "-p", full_base]), _patch_ids(repo, ["diff-tree", "-p", full_sha])
     except ProbeFailure:
         return None
     return "equal-patch" if a and a == b else "other"
@@ -127,7 +159,7 @@ def stage_rule(conn, repo, task, item, branch_row=False):
         return "apply", _refs_only(item)
     sha = (item.get("refs") or {}).get("sha")
     current = task["refs"].get("sha")
-    if sha and sha != current and sha in _seen_shas(conn, task["id"]):
+    if sha and _is_stale_sha(conn, repo, task["id"], sha, current):
         return "unchanged", f"stale sha {sha[:12]}"
     target = item.get("stage")
     if not target:
@@ -141,9 +173,11 @@ def stage_rule(conn, repo, task, item, branch_row=False):
         return "apply", item
     if not sha:
         return "apply", keep_stage
-    if sha == current:
+    if current and sha.lower() == current.lower():
         return "held", "stage conflict"
     found = relation(repo, current, sha)
+    if found == "same":
+        return "held", "stage conflict"
     if found in ("descendant", "equal-patch"):
         return "apply", item  # rework on newer work
     if found is None:

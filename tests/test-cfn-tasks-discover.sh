@@ -484,6 +484,71 @@ test_d11_latest_per_id_and_conflict_collision() {
     has "$OUT" "held=3" "D11 conflict rows and colliding alias row all held"
 }
 
+# ---------------------------------------------------------------- D12
+test_d12_short_full_sha_and_ancestor() {
+    log_step "D12 GIVEN passed tasks with short or case-different shas and real commits"
+    fresh_env d12
+    local a d a7
+    a=$(commit zz-s1 main)
+    d=$(commit zz-s1 main)
+    a7=${a:0:7}
+    local rev_any_sha='{"name":"reviews","kind":"file-glob","glob":"'"$T"'/trials/*/REVIEW_*.md","match":{"line":1,"regex":"^(?P<verdict>PASS|FAIL) (?P<sha>[0-9a-fA-F]{7,40})$"},"id":{"from":"filename","regex":"REVIEW_(?P<id>.+?)_(OPUS|SONNET)\\.md$"},"set":{"stage":{"PASS":"passed","FAIL":"building"},"refs.sha":"{sha}"},"stage_since":"mtime"}'
+
+    ct add ZZ-S1 --title s1 --stage passed --sha "$a7"
+    review zz-s1 REVIEW_ZZ-S1_OPUS.md "FAIL $a" 100
+    policy "[$rev_any_sha]"
+    at 1000; ct discover --apply
+    eq 1 "$RC" "D12 FAIL full sha vs stored short sha of same commit exits 1"
+    eq passed "$(stage_of ZZ-S1)" "D12 short vs full sha of same commit never regresses"
+    eq 1 "$(sql "SELECT count(*) FROM held_imports WHERE import_id='ZZ-S1' AND reason='stage conflict'")" "D12 short vs full sha held as stage conflict"
+
+    rm -rf "$T/trials"
+    ct add ZZ-S2 --title s2 --stage passed --sha "$a"
+    review zz-s2 REVIEW_ZZ-S2_OPUS.md "FAIL $a7" 150
+    at 1500; ct discover --apply
+    eq 1 "$RC" "D12 FAIL short sha vs stored full sha of same commit exits 1"
+    eq passed "$(stage_of ZZ-S2)" "D12 full vs short sha of same commit never regresses"
+    eq 1 "$(sql "SELECT count(*) FROM held_imports WHERE import_id='ZZ-S2' AND reason='stage conflict'")" "D12 full vs short sha held as stage conflict"
+
+    log_step "D12 WHEN a reworked task sees a stale PASS using the full sha of its prior short sha"
+    rm -rf "$T/trials"
+    ct add ZZ-S3 --title s3 --stage passed --sha "$a7"
+    review zz-s3 REVIEW_ZZ-S3_OPUS.md "FAIL $d" 200
+    at 2000; ct discover --apply
+    eq building "$(stage_of ZZ-S3)" "D12 rework to descendant d moves to building"
+    review zz-s3 REVIEW_ZZ-S3_OPUS.md "PASS $a" 300
+    at 2500; ct discover --apply
+    eq 0 "$RC" "D12 stale full sha exits 0"
+    eq building "$(stage_of ZZ-S3)" "D12 stale full sha matching prior short sha does not promote"
+    eq "$d" "$(ref_of ZZ-S3 sha)" "D12 current sha d preserved"
+
+    log_step "D12 WHEN fake sha differs only in hex case"
+    rm -rf "$T/trials"
+    ct add ZZ-S4 --title s4 --stage passed --sha "${SHA_A^^}"
+    review zz-s4 REVIEW_ZZ-S4_OPUS.md "FAIL $SHA_A" 350
+    at 3000; ct discover --apply
+    eq 1 "$RC" "D12 case-different fake sha conflict exits 1"
+    eq passed "$(stage_of ZZ-S4)" "D12 case-different fake sha never regresses"
+    eq 1 "$(sql "SELECT count(*) FROM held_imports WHERE import_id='ZZ-S4' AND reason='stage conflict'")" "D12 held as stage conflict"
+
+    log_step "D12 WHEN FAIL names a strictly older ancestor with an equal patch (not in ref_history)"
+    rm -rf "$T/trials"
+    git -C "$T/work" checkout -q -b zz-anc main
+    printf 'line1\n' > "$T/work/anc.txt"; git -C "$T/work" add anc.txt && git -C "$T/work" commit -qm "add anc"
+    local anc_old anc_new
+    anc_old=$(git -C "$T/work" rev-parse HEAD)
+    git -C "$T/work" revert --no-edit "$anc_old" >/dev/null
+    printf 'line1\n' > "$T/work/anc.txt"; git -C "$T/work" add anc.txt && git -C "$T/work" commit -qm "re-add anc"
+    anc_new=$(git -C "$T/work" rev-parse HEAD)
+    git -C "$T/work" checkout -q main
+    ct add ZZ-S5 --title s5 --stage passed --sha "$anc_new"
+    review zz-s5 REVIEW_ZZ-S5_OPUS.md "FAIL $anc_old" 400
+    at 3500; ct discover --apply
+    eq 0 "$RC" "D12 older equal-patch ancestor exits 0"
+    eq passed "$(stage_of ZZ-S5)" "D12 older equal-patch ancestor never regresses"
+    eq "$anc_new" "$(ref_of ZZ-S5 sha)" "D12 newer sha kept over older ancestor"
+}
+
 test_d1_file_glob_dry_then_apply
 test_d2_stage_rules
 test_d3_tsv_aliases_alias_only
@@ -495,4 +560,5 @@ test_d8_reviews_and_branches_together
 test_d9_conflicting_verdicts
 test_d10_validation
 test_d11_latest_per_id_and_conflict_collision
+test_d12_short_full_sha_and_ancestor
 print_test_summary
