@@ -1,0 +1,6 @@
+#!/usr/bin/env bash
+# cfn-folders: explicit folder owner labels and safe cleaner.
+# Thin wrapper; logic lives in ../lib/*.py (Python 3 stdlib only).
+set -euo pipefail
+HERE="$(cd "$(dirname "$(readlink -f "${BASH_SOURCE[0]}")")" && pwd)"
+exec python3 -B "$HERE/../lib/cli.py" "$@"
