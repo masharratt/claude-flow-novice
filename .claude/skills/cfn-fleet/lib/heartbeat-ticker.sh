@@ -27,6 +27,7 @@
 # elements, and the dingbat spinner-asterisk family U+2722-274B, which holds
 # the Claude Code star/propeller frames: ✳ ✶ ✻ ✼ ✽ ✾ ❊ ❋ and the ✢ ✣ ✤ ✥
 # club-spoked variants), keyboard-hint tokens like "(esc to interrupt)" and
+# the bare agy (gemini-*) footer hint "esc to cancel", and
 # elapsed tokens like "· 12s", then right-trims and drops empty lines (the
 # same trailing seds as _fleet_pane_wait in cmd-spawn.sh). What survives is
 # the content-bearing text of the pane, so two captures of a
@@ -52,6 +53,7 @@ _fleet_tick_filter(){
     -e "s/${u}$(printf '\234')[$(printf '\242-\277')]//g" \
     -e "s/${u}$(printf '\235')[$(printf '\200-\213')]//g" \
     -e 's/(esc[^)]*)//g' \
+    -e 's/esc to cancel//g' \
     -e 's/(ctrl[^)]*)//g' \
     -e 's/·[[:space:]]*[0-9][0-9]*[sm]//g' \
     -e 's/[[:space:]]*$//' \

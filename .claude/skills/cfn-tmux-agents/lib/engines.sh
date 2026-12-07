@@ -6,7 +6,9 @@
 #   name | bin | args | set | unset | trust_keys | banner_regex
 # See the header of that file for the field contract.
 
-_TA_ENGINES_FILE="${HOME:-/home}/.claude/cfn-config/engines.env"
+# TMUX_AGENTS_ENGINES_FILE overrides the path (tests in a worktree read that
+# checkout's registry, not the live ~/.claude copy).
+_TA_ENGINES_FILE="${TMUX_AGENTS_ENGINES_FILE:-${HOME:-/home}/.claude/cfn-config/engines.env}"
 if [ ! -f "$_TA_ENGINES_FILE" ]; then
   echo "tmux-agents: shared engine registry missing: $_TA_ENGINES_FILE (create it or re-run cfn link-runtime-dirs)" >&2
   exit 66

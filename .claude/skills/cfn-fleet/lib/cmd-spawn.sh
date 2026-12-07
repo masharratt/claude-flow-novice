@@ -86,6 +86,8 @@ source "$(cd "$(dirname "${BASH_SOURCE[0]}")/../../../cfn-scripts" && pwd)/spawn
 source "$(cd "$(dirname "${BASH_SOURCE[0]}")/../../../cfn-scripts/lib" && pwd)/open-dirs.sh"
 # First-prompt ready check + send + landing check, shared with cfn-tmux-agents
 # (tui_send_first_prompt; functions only, safe to re-source).
+# shellcheck source=../../../cfn-scripts/lib/engine-bin.sh
+source "$(cd "$(dirname "${BASH_SOURCE[0]}")/../../../cfn-scripts/lib" && pwd)/engine-bin.sh"
 # shellcheck source=../../../cfn-scripts/lib/tui-prompt.sh
 source "$(cd "$(dirname "${BASH_SOURCE[0]}")/../../../cfn-scripts/lib" && pwd)/tui-prompt.sh"
 # Security review round 2: inherited GIT_DIR / GIT_WORK_TREE etc. would pick
@@ -293,6 +295,27 @@ _fleet_pane_wait(){
 # args are data: split on whitespace, never pasted into the pane's shell code.
 # A BIN of the plain form $HOME/<safe chars> stays literal so the pane expands
 # it (no other shell syntax can ride along); anything else is %q-quoted.
+# _fleet_trust_re KIND: folder-trust prompt text (ERE) for an engine bin kind.
+# agy = Antigravity CLI 1.5.25 (gemini-*): "Do you trust the contents of this
+# project?" with "> Yes, I trust this folder" preselected (Enter).
+_fleet_trust_re() {
+  case "$1" in
+    claude) printf '%s' "Do you trust the files in this folder|Yes, I trust this folder" ;;
+    codex)  printf '%s' "trust this folder|work in this folder" ;;
+    agy)    printf '%s' "trust the contents of this project|I trust this folder" ;;
+    *)      printf '' ;;
+  esac
+}
+
+# _fleet_resolve_agy BIN: absolute path of the agy launcher, from PATH or
+# ~/.local/bin (cfn-scripts/lib/engine-bin.sh); rc 1 when neither has it.
+# Only agy is resolved here: other engines keep the pane's own PATH lookup.
+_fleet_resolve_agy() {
+  local p
+  p=$(command -v -- "$1" 2>/dev/null) && case "$p" in /*) [ -x "$p" ] && { printf '%s\n' "$p"; return 0; } ;; esac
+  cfn_engine_bin_fallback "$1"
+}
+
 _fleet_exec_words() {
   local b="$1" w line
   local -a words=()
@@ -650,11 +673,7 @@ main() {
   local bin_kind
   bin_kind=$(basename "$bin")
   [ "$bin_kind" = "zai-fence.sh" ] && bin_kind=$(basename "${args_str%% *}")
-  case "$bin_kind" in
-    claude) trust_re="Do you trust the files in this folder|Yes, I trust this folder" ;;
-    codex)  trust_re="trust this folder|work in this folder" ;;
-    *)      trust_re="" ;;
-  esac
+  trust_re=$(_fleet_trust_re "$bin_kind")
 
   # glm-open: extra writable folders only for a project that opted in with a
   # committed .claude/glm-open-dirs. Refuse before the plan or any side effect
@@ -727,6 +746,15 @@ main() {
   fi
   if [ "$engine" = "claude-sub" ]; then
     _fleet_claude_repo_settings_warn "$repo" "$session_cwd"
+  fi
+  # gemini-*: agy is a per-user install (~/.local/bin) a tmux server's PATH
+  # may lack, so resolve it here and exec the absolute path; refuse when
+  # missing instead of a pane that dies before its banner.
+  if [ "$bin_kind" = agy ]; then
+    local agy_abs
+    agy_abs=$(_fleet_resolve_agy "$bin") \
+      || fleet_die 66 "spawn: engine '$engine' binary '$bin' not found (looked in PATH and ${HOME:-~}/.local/bin); install the Antigravity CLI and run \`agy\` once to sign in"
+    bin="$agy_abs"
   fi
 
   # Resolve every $SOURCE_VAR now: 66 leaves the roster pending and never

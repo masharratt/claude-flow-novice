@@ -115,13 +115,13 @@ Subcommands and flags:
 
 | Command | Args | Notes |
 |---|---|---|
-| `spawn` | `NAME` | `--engine claude-sub\|glm\|glm-open\|glm-full\|codex\|codex-render`, `--model M`, `--cwd DIR` (default git toplevel), `--prompt TEXT` or `--prompt-file F`, `--socket S`, `--trust-timeout S`, `--banner-timeout S`, `--dry-run`, `--bin`/`--args`/`--banner-regex` (custom engine; for `glm`/`glm-open` a `--bin` other than `zai-fence.sh` replaces only the program inside the fence, so `--engine glm --bin claude` runs `zai-fence.sh claude --model ...`; glm never runs unfenced; a `--bin` named `zai-fence.sh` must be the installed wrapper (realpath match) or spawn refuses with 66) |
+| `spawn` | `NAME` | `--engine claude-sub\|glm\|glm-open\|glm-full\|codex\|codex-render\|gemini-neon\|gemini-carbon`, `--model M`, `--cwd DIR` (default git toplevel), `--prompt TEXT` or `--prompt-file F`, `--socket S`, `--trust-timeout S`, `--banner-timeout S`, `--dry-run`, `--bin`/`--args`/`--banner-regex` (custom engine; for `glm`/`glm-open` a `--bin` other than `zai-fence.sh` replaces only the program inside the fence, so `--engine glm --bin claude` runs `zai-fence.sh claude --model ...`; glm never runs unfenced; a `--bin` named `zai-fence.sh` must be the installed wrapper (realpath match) or spawn refuses with 66) |
 | `send` | `NAME TEXT...` | follow-up: literal text, 1s, separate Enter |
 | `status` | `[NAME]` | alive/DEAD + last lines; all sessions when NAME omitted |
 | `capture` | `NAME` | `--lines N` (default 40) |
 | `list` | | session names on every live `tmux-agents-*` socket plus legacy `tmux-agents` (only the forced socket when one is forced) |
 | `kill` | `NAME` or `--all` | `NAME` on its own lane server also stops that server and removes its socket file; `--all` runs `kill-server` on every lane socket plus legacy (only the forced socket when one is forced) |
-| `watch` | `NAME` | `--result PATH` and `--notify ADDR` required; `--idle-min N` (default 10), `--interval S` (default 30), `--detach` (nohup/setsid, log in `$TMPDIR/tmux-agents-watch-NAME.log`; otherwise run it with `&` or `nohup`). Sends ONE `$HOME/.claude/skills/cfn-mailbox/mailbox.sh send ADDR` alert when the pane has been idle N minutes and PATH has not been written since the watch started; exits 0 when PATH's mtime is newer than the watch start (a file already there at start is ignored until rewritten, so a review round reusing one result file works) or the session ends. Idle = no working line (`esc to interrupt`, codex `Working (Ns`, spinner) and an unchanged screen; the codex placeholder `Ask Codex to do anything` is not proof of idle. `TMUX_AGENTS_WATCH_UNIT` = seconds per minute (60) |
+| `watch` | `NAME` | `--result PATH` and `--notify ADDR` required; `--idle-min N` (default 10), `--interval S` (default 30), `--detach` (nohup/setsid, log in `$TMPDIR/tmux-agents-watch-NAME.log`; otherwise run it with `&` or `nohup`). Sends ONE `$HOME/.claude/skills/cfn-mailbox/mailbox.sh send ADDR` alert when the pane has been idle N minutes and PATH has not been written since the watch started; exits 0 when PATH's mtime is newer than the watch start (a file already there at start is ignored until rewritten, so a review round reusing one result file works) or the session ends. Idle = no working line (`esc to interrupt`, codex `Working (Ns`, agy `esc to cancel`, spinner) and an unchanged screen; the codex placeholder `Ask Codex to do anything` is not proof of idle. `TMUX_AGENTS_WATCH_UNIT` = seconds per minute (60) |
 
 Env knobs: `TMUX_AGENTS_SOCKET` (unset = per-lane servers; set = force that one socket),
 `TMUX_AGENTS_UNSANDBOXED` (1 = run claude workers when the sandbox cannot be built),
@@ -166,6 +166,14 @@ spawn waits up to `TMUX_AGENTS_FENCE_TIMEOUT` (900s) for the banner. A `.git`
 under the root or a listed folder that is neither a git pointer (`gitdir:` line) nor
 a repository (e.g. uv's `.uvcache/sdists-v9/.git`) is hidden read-only inside the
 fence with one "zai-fence: masked" note; it no longer refuses the launch.
+
+### gemini-neon / gemini-carbon: Gemini via the Antigravity CLI (2026-12-07)
+
+- `--engine gemini-neon` runs `agy --model gemini-4-neon-high --dangerously-skip-permissions`; `gemini-carbon` the same with `gemini-4-carbon-high`. Full autonomy, no CFN sandbox (like `codex-render`): pick it on purpose.
+- Sign-in: run `agy` once per machine with your own personal Google account (Google AI Ultra). Never copy agy credentials between machines; run only the official `agy` binary and never proxy it as a model backend.
+- Billing stays on the subscription: the pane unsets `GEMINI_API_KEY`, `AGY_ADC_AUTH`, `GOOGLE_GEMINI_BASE_URL`, `GOOGLE_CLOUD_QUOTA_PROJECT`, plus the same data-system and other-provider keys as glm.
+- `agy` is looked up on PATH, then `~/.local/bin`; missing, spawn refuses (66) naming it. Trust prompt ("Do you trust the contents of this project?") gets Enter; banner `Antigravity CLI`; busy footer `esc to cancel` counts as working for `watch` and the prompt landing check.
+- Test: `tests/test-gemini-engines.sh` (`CFN_LIVE_AGY=1` adds one live lane).
 
 ### glm-full: unfenced GLM, opt-in only (2026-11-29)
 
@@ -328,6 +336,7 @@ $HOME/.claude/skills/cfn-tmux-agents/tests/test-spawn-path.sh
 $HOME/.claude/skills/cfn-tmux-agents/tests/test-cargo-target.sh
 $HOME/.claude/skills/cfn-tmux-agents/tests/test-lane-sockets.sh
 $HOME/.claude/skills/cfn-tmux-agents/tests/test-glm-full.sh
+$HOME/.claude/skills/cfn-tmux-agents/tests/test-gemini-engines.sh   # CFN_LIVE_AGY=1 for one live agy lane
 ```
 
 97 assertions (81 + 16) against fake engine binaries (`tests/fake-engine.sh`,

@@ -51,7 +51,8 @@ _ta_usage() {
 Usage: execute.sh <command> [options]
 
 Commands:
-  spawn NAME [--engine claude|claude-sub|glm|glm-open|glm-full|codex] [--model M] [--cwd DIR]
+  spawn NAME [--engine claude|claude-sub|glm|glm-open|glm-full|codex|codex-render|gemini-neon|gemini-carbon]
+        [--model M] [--cwd DIR]
         [--prompt TEXT | --prompt-file PATH] [--dry-run] [--no-sandbox]
         [--bin PATH] [--args STR] [--banner-regex RE]
         [--trust-timeout S] [--banner-timeout S]
@@ -81,6 +82,13 @@ Engines (default claude-sub):
   codex-render  codex --sandbox danger-full-access --ask-for-approval never
               (same gate and billing; for lanes that run a local server plus
               Chrome; the sandbox is off, pick it on purpose)
+  gemini-neon   agy --model gemini-4-neon-high --dangerously-skip-permissions
+  gemini-carbon agy --model gemini-4-carbon-high --dangerously-skip-permissions
+              (Antigravity CLI, Google AI Ultra sign-in; unsets GEMINI_API_KEY,
+              AGY_ADC_AUTH, GOOGLE_GEMINI_BASE_URL, GOOGLE_CLOUD_QUOTA_PROJECT
+              plus data and other-provider keys; agy found on PATH or in
+              ~/.local/bin. Sign in once per machine by running agy with your
+              own Google account; never copy its credentials between machines)
 
 Env knobs: TMUX_AGENTS_SOCKET, TMUX_AGENTS_TRUST_TIMEOUT (15),
   TMUX_AGENTS_BANNER_TIMEOUT (20), TMUX_AGENTS_AUTH_TIMEOUT (12)

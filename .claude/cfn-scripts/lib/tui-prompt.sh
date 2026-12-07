@@ -15,9 +15,11 @@
 #   TUI_SUBMIT_SETTLE   seconds between the typed text and Enter (1)
 #   TUI_SUBMIT_VERIFY   seconds per landing check (3)
 #   TUI_SUBMIT_RETRIES  extra Enters while the text still sits in the input (3)
-#   TUI_WORKING_RE      ERE for "the agent is working" lines (spinner, esc to interrupt)
+#   TUI_WORKING_RE      ERE for "the agent is working" lines (spinner, esc to interrupt, agy esc to cancel)
 
-TUI_WORKING_RE_DEFAULT='[Ee]sc to interrupt|[Ww]orking \([0-9]+s|^[[:space:]]*[✻✽✶✳✢⏺·*][[:space:]]+[A-Z][a-z]+(ing)?…'
+# "esc to cancel" (lowercase only) is the Antigravity CLI (agy, gemini-*) busy
+# footer; Claude Code modals print "Esc to cancel" and stay not-working.
+TUI_WORKING_RE_DEFAULT='[Ee]sc to interrupt|esc to cancel|[Ww]orking \([0-9]+s|^[[:space:]]*[✻✽✶✳✢⏺·*][[:space:]]+[A-Z][a-z]+(ing)?…'
 
 _tui_tmux() { "${TUI_TMUX_CMD:-tmux}" "$@"; }
 
@@ -51,7 +53,7 @@ tui_blocking_menu() {
 }
 
 # tui_busy SCREEN: rc 0 when SCREEN shows the agent working (TUI_WORKING_RE:
-# "esc to interrupt", codex "Working (12s", a spinner line). The input
+# "esc to interrupt", codex "Working (12s", agy "esc to cancel", a spinner line). The input
 # placeholder is never evidence either way: codex draws "Ask Codex to do
 # anything" in an empty input box while it is idle AND while it works, so
 # only the working line counts. Callers judging idle also compare pane

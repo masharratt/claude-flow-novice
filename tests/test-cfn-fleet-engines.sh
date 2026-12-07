@@ -111,8 +111,8 @@ test_registry_seed_and_fields(){
 
   call_fn fleet_engine_list
   [ "$RC" -eq 0 ] && ok "fleet_engine_list exits 0" || no "list rc=$RC err=$ERR"
-  [ "$OUT" = "$(printf 'claude-sub\nglm\nglm-open\ncodex\ncodex-render\nclaude-haiku')" ] \
-    && ok "registry seeds exactly claude-sub/glm/glm-open/codex/codex-render/claude-haiku" || no "list: '$OUT'"
+  [ "$OUT" = "$(printf 'claude-sub\nglm\nglm-open\ncodex\ncodex-render\nclaude-haiku\ngemini-neon\ngemini-carbon')" ] \
+    && ok "registry seeds exactly claude-sub/glm/glm-open/codex/codex-render/claude-haiku/gemini-neon/gemini-carbon" || no "list: '$OUT'"
   # claude-haiku (MDTWII request, 2026-10-13): mechanical lanes on Haiku, same
   # subscription scrub and banner as claude-sub, only the model differs.
   local f
@@ -506,7 +506,7 @@ test_engines_install(){
   [ "$RC" -eq 65 ] && ok "re-install refuses to overwrite (65)" || no "rc=$RC"
 
   call_fn fleet_engine_list
-  [ "$OUT" = "$(printf 'claude-sub\nglm\nglm-open\ncodex\ncodex-render\nclaude-haiku')" ] \
+  [ "$OUT" = "$(printf 'claude-sub\nglm\nglm-open\ncodex\ncodex-render\nclaude-haiku\ngemini-neon\ngemini-carbon')" ] \
     && ok "list identical via run-dir copy" || no "list via copy: '$OUT'"
 }
 
@@ -678,8 +678,57 @@ test_allow_rev_3_spawn_registry_mismatch(){
   else no "test_allow_rev_3_spawn_registry_mismatch: rc=$RC out=$OUT err=$ERR"; fi
 }
 
+# gemini-neon / gemini-carbon (2026-12-07): the Antigravity CLI (agy). Rows
+# parse, the trust prompt text is matched for bin agy, dry-run plans the agy
+# engine with the gemini unset list, and a real spawn without agy is refused
+# (66) before any tmux work, naming the binary.
+test_gemini_engines(){
+  fixture
+  git -C "$P" init -q
+  use_demo "$P" || return 0
+  local e tier u v missing tre line
+  for e in gemini-neon gemini-carbon; do
+    tier=${e#gemini-}
+    [ "$(fleet_engine_get bin $e 2>/dev/null)" = agy ] && ok "$e bin agy" || no "$e bin: '$(fleet_engine_get bin $e 2>/dev/null)'"
+    [ "$(fleet_engine_get args $e 2>/dev/null)" = "--model gemini-4-$tier-high --dangerously-skip-permissions" ] \
+      && ok "$e args" || no "$e args: '$(fleet_engine_get args $e 2>/dev/null)'"
+    [ "$(fleet_engine_get set $e 2>/dev/null)" = "CFN_ROLE=worker" ] && ok "$e set" || no "$e set"
+    [ "$(fleet_engine_get trust_keys $e 2>/dev/null)" = Enter ] && ok "$e trust_keys Enter" || no "$e trust_keys"
+    [ "$(fleet_engine_get banner_regex $e 2>/dev/null)" = "Antigravity CLI" ] && ok "$e banner" || no "$e banner"
+    u=$(fleet_engine_get unset $e 2>/dev/null); missing=""
+    for v in GEMINI_API_KEY AGY_ADC_AUTH GOOGLE_GEMINI_BASE_URL GOOGLE_CLOUD_QUOTA_PROJECT AIRTABLE_API_KEY ATTIO_API_KEY DATABASE_URL OPENAI_API_KEY ANTHROPIC_API_KEY PGPASSWORD; do
+      case ",$u," in *",$v,"*) ;; *) missing+=" $v" ;; esac
+    done
+    [ -z "$missing" ] && ok "$e unset list complete" || no "$e unset missing=[$missing]"
+  done
+  tre=$(source "$SKILL/lib/cmd-spawn.sh" >/dev/null 2>&1; _fleet_trust_re agy) || tre=""
+  for line in "Do you trust the contents of this project?" "> Yes, I trust this folder"; do
+    [ -n "$tre" ] && grep -Eq -- "$tre" <<<"$line" && ok "fleet trust regex (agy) matches: $line" || no "fleet trust regex '$tre' misses: $line"
+  done
+  tre=$(source "$SKILL/lib/cmd-spawn.sh" >/dev/null 2>&1; _fleet_trust_re claude) || tre=""
+  [ "$tre" = "Do you trust the files in this folder|Yes, I trust this folder" ] && ok "fleet claude trust regex unchanged" || no "fleet claude trust: '$tre'"
+
+  run_fleet "$P" add WS01 "gemini lane" --engine gemini-neon
+  echo brief > "$FLEET_RUN_DIR/briefs/WS01.md"
+  OUT=$(cd "$P" && FLEET_SPAWN_ALLOW_NO_CLAIMS=1 "$FLEET" spawn WS01 --dry-run 2>"$TMP/stderr.txt"); RC=$?
+  if [ "$RC" -eq 0 ] && grep -q 'engine=gemini-neon bin=agy' <<<"$OUT" && grep -q 'unset=.*GEMINI_API_KEY' <<<"$OUT"; then
+    ok "fleet dry-run plans gemini-neon with agy and the unset list"
+  else no "fleet dry-run gemini: rc=$RC out=$OUT err=$(cat "$TMP/stderr.txt")"; fi
+
+  local fh noagy
+  fh="$TMP/fake-home-gem"; mkdir -p "$fh"
+  noagy=$(printf '%s' "$PATH" | tr ':' '\n' | while IFS= read -r v; do [ -x "$v/agy" ] || printf '%s:' "$v"; done)
+  noagy=${noagy%:}
+  OUT=$(cd "$P" && HOME="$fh" PATH="$noagy" FLEET_SPAWN_ALLOW_NO_CLAIMS=1 "$FLEET" spawn WS01 2>"$TMP/stderr.txt"); RC=$?
+  ERR=$(cat "$TMP/stderr.txt")
+  if [ "$RC" -eq 66 ] && grep -q "'agy'" <<<"$ERR" && grep -q 'not found' <<<"$ERR"; then ok "fleet spawn refuses missing agy (66, names it)"
+  else no "fleet missing agy: rc=$RC err=$ERR"; fi
+  [ "$(roster_get WS01 status 2>/dev/null)" = pending ] && ok "missing agy leaves the roster row pending" || no "row status: '$(roster_get WS01 status 2>/dev/null)'"
+}
+
 # ---------------------------------------------------------------------------
 test_registry_seed_and_fields
+test_gemini_engines
 test_registry_malformed_line_refused
 test_resolve_set
 test_zai_token_lookup

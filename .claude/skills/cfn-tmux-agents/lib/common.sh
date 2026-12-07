@@ -3,6 +3,9 @@
 # lib/cmd-spawn.sh guards (planning/HANDOFF_cfn-fleet-engines.md), with the
 # roster/run-dir/worktree machinery stripped.
 
+# shellcheck source=../../../cfn-scripts/lib/engine-bin.sh
+. "$(cd "$(dirname "${BASH_SOURCE[0]}")/../../../cfn-scripts/lib" && pwd -P)/engine-bin.sh"
+
 # _ta_die CODE MSG — exit with a prefixed message on stderr.
 _ta_die() {
   echo "tmux-agents: $2" >&2
@@ -276,7 +279,9 @@ _ta_resolve_bin() {
          if [ -f "$d/$b" ] && [ -x "$d/$b" ]; then p="$d/$b"; break; fi
        done
        unset IFS
-       [ -n "$p" ] || return 1 ;;
+       # Per-user installs (agy, claude) live in ~/.local/bin, which a
+       # non-login shell may not have on PATH (cfn-scripts/lib/engine-bin.sh).
+       [ -n "$p" ] || p=$(cfn_engine_bin_fallback "$b") || return 1 ;;
   esac
   [ -f "$p" ] && [ -x "$p" ] || return 1
   d=$(cd "$(dirname "$p")" 2>/dev/null && pwd -P) || return 1
@@ -349,6 +354,9 @@ _ta_trust_re() {
   case "$1" in
     claude) printf '%s' "Do you trust the files in this folder|Yes, I trust this folder" ;;
     codex)  printf '%s' "[Tt]rust this folder|[Ww]ork in this folder" ;;
+    # Antigravity CLI 1.5.25 (gemini-*): "Do you trust the contents of this
+    # project?" with "> Yes, I trust this folder" preselected (Enter).
+    agy)    printf '%s' "trust the contents of this project|I trust this folder" ;;
     *)      printf '' ;;
   esac
 }
