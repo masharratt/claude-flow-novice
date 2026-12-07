@@ -554,7 +554,7 @@ Fleet task state was split across plans, start and end logs, mail and session co
 2. **Move stages, with proof for landed**: move changes the stage and writes an append-only event. A move to landed first runs the land probe and is refused unless it reports landed. A reply or note never moves a stage.
    Source: `.claude/skills/cfn-tasks/lib/ops.py:92`
 
-3. **Probe reality**: The land probe compares the task's sha or branch with a freshly fetched main ref using patch equivalence, so rebased or squashed landings count; a stale ref is a probe failure.
+3. **Probe reality and landing proof**: The land probe compares the task's sha or branch with a freshly fetched main ref using patch equivalence and attaches best-effort proof verdicts from `refs/notes/cfn-proof`. `git-landed-proof` and `proof.require_for_landed` enforce a PASS proof record; `server/cfn-proof-receive.py` enforces add-only notes and protected-ref proofs on the bare repo.
    Source: `.claude/skills/cfn-tasks/lib/landprobe.py:70`
 
 4. **Reconcile**: reconcile runs the stage probes, auto-moves passed or landing tasks to landed on proof, then checks deadlines and structural breaches. Dry by default; --act enables moves and mail.
@@ -592,6 +592,10 @@ Reviewed: 2026-12-07
 - `.claude/skills/cfn-tasks/lib/reconcile.py:210`: The reconciler auto-moves passed or landing tasks to landed on probe proof, re-reading the stage inside the transaction. (source changed; review needed)
 - `.claude/skills/cfn-tasks/SKILL.md:45`: Skill contract: model, reconcile behavior and what is not in Phase A. (source changed; review needed)
 - `docs/FEATURE_cfn-tasks.md:40`: Design: principles, probes, ladder, rollout phases and acceptance criteria.
+- `.claude/skills/cfn-tasks/lib/proof_format.py`: Standalone proof schema validator, git-notes reader, verdict engine, merge rescue, and allow_paths walk.
+- `.claude/skills/cfn-tasks/lib/proof.py`: CLI verbs (`proof add|show|verify|fetch|push|import-review|list`).
+- `.claude/skills/cfn-tasks/server/cfn-proof-receive.py`: Server pre-receive lock hook, installer (`cfn-proof-lock.sh`), and remote deployer (`install-remote.sh`).
+- `tests/test-cfn-proof.sh` and `tests/test-cfn-proof-receive.sh`: Landing proof CLI and temp-bare-repo server receive hook suites (P1-P13, R1-R12).
 - `tests/test-cfn-tasks.sh:91`: Acceptance suite for AC1-AC10; evidence of coverage, not of a passing run today. (source changed; review needed)
 <!-- /wiki:enrich -->
 

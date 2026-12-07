@@ -9,9 +9,11 @@ import re
 import subprocess
 import time
 
+import proof_format as pf
 from ledger import git
 
 NAME = "git-landed"
+PROOF_NAME = "git-landed-proof"
 
 
 class ProbeFailure(Exception):
@@ -111,12 +113,89 @@ def check_one(repo, policy, ref, task):
             "missing": [f"{full[:12]} on {ref} ({unmatched} commit(s) without a patch-equivalent)"]}
 
 
+def _proof_cfg(policy):
+    cfg = dict(pf.DEFAULT_CFG)
+    pconf = (policy or {}).get("proof")
+    if isinstance(pconf, dict):
+        for k, v in pconf.items():
+            if v is not None:
+                cfg[k] = v
+    return cfg
+
+
+def _landing_commit_for(repo, ref, sha, method, policy):
+    """Best-effort commit on ref that landed sha (e.g. merge commit or cherry/squash twin)."""
+    if method == "ancestor":
+        anc = git(repo, "rev-list", "--ancestry-path", "--merges", "--reverse", f"{sha}..{ref}", check=False)
+        if anc.returncode == 0:
+            fp = set(git(repo, "rev-list", "--first-parent", f"{sha}..{ref}", check=False).stdout.splitlines())
+            for cand in anc.stdout.splitlines():
+                if cand in fp:
+                    return cand
+    elif method in ("cherry", "patch-id"):
+        base = git(repo, "merge-base", ref, sha, check=False).stdout.strip()
+        if base:
+            whole = _patch_ids(repo, ["diff", base, sha])
+            if whole:
+                scan = str(int(policy["squash_scan_commits"]))
+                producer = subprocess.Popen(["git", "-C", repo, "log", "-p", "-n", scan, f"{base}..{ref}"],
+                                            stdout=subprocess.PIPE, stderr=subprocess.PIPE)
+                consumer = subprocess.Popen(["git", "-C", repo, "patch-id", "--stable"],
+                                            stdin=producer.stdout, stdout=subprocess.PIPE, stderr=subprocess.PIPE)
+                producer.stdout.close()
+                out, _ = consumer.communicate()
+                producer.stderr.close()
+                producer.wait()
+                if consumer.returncode == 0:
+                    for line in out.decode("ascii", "replace").splitlines():
+                        parts = line.split()
+                        if len(parts) == 2 and parts[0] == whole[0]:
+                            return parts[1]
+    return None
+
+
+def _attach_proof(repo, policy, ref, facts):
+    """Attach best-effort proof verdict when landed is true; errors become {result: ERROR}."""
+    if facts.get("landed") is not True:
+        return
+    try:
+        cfg = _proof_cfg(policy)
+        notes_commit = git(repo, "rev-parse", "--verify", "-q", cfg["notes_ref"], check=False).stdout.strip() or None
+        sha = facts.get("sha")
+        res = pf.verdict(repo, notes_commit, sha, cfg)
+        if res["result"] != "PASS":
+            landed_commit = _landing_commit_for(repo, ref, sha, facts.get("method"), policy)
+            if landed_commit and landed_commit != sha:
+                alt = pf.verdict(repo, notes_commit, landed_commit, cfg)
+                if alt["result"] == "PASS":
+                    res = {**alt, "checked_commit": landed_commit}
+        facts["proof"] = res
+    except Exception:
+        facts["proof"] = {"result": "ERROR"}
+
+
 def run(repo, policy, tasks):
     """Probe protocol: tasks (list of dicts) -> {task_id: facts}. Raises ProbeFailure."""
     ref, main_sha, age = main_ref(repo, policy)
     out = {}
     for task in tasks:
         facts = check_one(repo, policy, ref, task)
+        _attach_proof(repo, policy, ref, facts)
         facts.update({"probe": NAME, "ref": ref, "main_sha": main_sha, "ref_age_seconds": age})
         out[task["id"]] = facts
+    return out
+
+
+def run_proof(repo, policy, tasks):
+    """Built-in git-landed-proof probe: git-landed AND proof verdict PASS."""
+    out = run(repo, policy, tasks)
+    for task_id, facts in out.items():
+        facts["probe"] = PROOF_NAME
+        if facts.get("error") or facts.get("landed") is not True:
+            continue
+        proof = facts.get("proof")
+        if not isinstance(proof, dict) or proof.get("result") != "PASS":
+            sha = facts.get("sha") or task_id
+            facts["landed"] = False
+            facts["missing"] = [f"PASS proof for {sha}"]
     return out

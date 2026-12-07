@@ -39,6 +39,12 @@ def land_proof(repo, policy, task):
     if facts.get("landed") is not True:
         missing = ", ".join(facts.get("missing") or ["landed=true"])
         raise Refused(f"move to landed refused: check={name} failed missing=[{missing}]")
+    if (policy.get("proof") or {}).get("require_for_landed"):
+        proof = facts.get("proof")
+        if not isinstance(proof, dict) or proof.get("result") != "PASS":
+            sha = facts.get("sha") or task["id"]
+            res = proof.get("result") if isinstance(proof, dict) else "NONE"
+            raise Refused(f"move to landed refused: proof required missing=[PASS proof for {sha}] (result={res})")
     return {"probe": name, **facts}
 
 
@@ -155,8 +161,15 @@ def move(conn, policy, repo, now, raw, stage, *, evidence=None, reason=None, unt
     facts = dict(evidence or {})
     if stage == "landed":
         # --ref sha=... on the same move: prove the new sha, not the stored one.
-        facts.update(proof if proof is not None else
-                     land_proof(repo, policy, {**task, "refs": {**task["refs"], **validate_refs(refs)}}))
+        land_facts = (proof if proof is not None else
+                      land_proof(repo, policy, {**task, "refs": {**task["refs"], **validate_refs(refs)}}))
+        if proof is not None and (policy.get("proof") or {}).get("require_for_landed"):
+            pinfo = land_facts.get("proof") if isinstance(land_facts, dict) else None
+            if not isinstance(pinfo, dict) or pinfo.get("result") != "PASS":
+                sha = (land_facts.get("sha") if isinstance(land_facts, dict) else None) or task["id"]
+                res = pinfo.get("result") if isinstance(pinfo, dict) else "NONE"
+                raise Refused(f"move to landed refused: proof required missing=[PASS proof for {sha}] (result={res})")
+        facts.update(land_facts)
     proof = facts
     with write_tx(conn):
         current = task_dict(get_task(conn, task["id"]))

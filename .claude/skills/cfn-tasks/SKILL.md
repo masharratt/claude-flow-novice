@@ -1,6 +1,6 @@
 ---
 name: cfn-tasks
-version: 0.3.0
+version: 0.4.0
 tags: [fleet, tasks, ledger, reconciler]
 status: draft
 author: CFN Team
@@ -53,7 +53,31 @@ CT="$HOME/.claude/skills/cfn-tasks/cli/cfn-tasks"
 "$CT" owner rename old-master mdtwii-master   # bulk owner/fallback rename across open tasks, event per field
 "$CT" reconcile [--act] [--json] [--quiet]   # dry by default; --quiet = one line per breach + summary
 "$CT" discover [--apply] [--source NAME] [--json]   # policy "discover" sources -> import path; dry by default
+"$CT" proof add <sha> --kind gate|review --verdict PASS|FAIL --by ID [--tests-json F] [--gate-json F] [--covers SHA]... [--review-file P --round R] [--note T] [--push REMOTE]
+"$CT" proof show <sha> [--json] ; "$CT" proof verify <sha> [--json] [--notes-commit X]
+"$CT" proof fetch <remote> ; "$CT" proof push <remote> ; "$CT" proof list [--since ISO] [--json]
+"$CT" proof import-review <file> [--repo R] [--by ID]
 ```
+
+## Landing proof
+Commit-level gate and review verdicts are stored as add-only JSONL records in git notes under `refs/notes/cfn-proof` (one note per commit sha; caps: 64 KiB and 200 lines per note).
+- Record fields (`v: 1`): required `v`, `sha` (40/64 hex matching the note's commit), `tree` (`<sha>^{tree}`, auto-filled), `kind` (`gate` or `review`), `verdict` (`PASS` or `FAIL`), `by` (`[A-Za-z0-9._:@/-]+`), `at` (ISO-8601 UTC `Z`). Optional: `actor` (same resolver as `--actor`), `base`, `note` (<= 500 chars), `sig` (reserved for future signing). `kind=gate` requires `tests` (`{command, passed, failed, skipped, log, log_sha256}`) and `gate` (`{result: pass|fail, run_id, tools_sha}`) and accepts `covers` (list of ancestor shas whose review records count). `kind=review` accepts `review` (`{file, round}`).
+- Verdict (`proof verify <sha>`): gathers records on commit T plus review records on every ancestor sha listed in T's newest PASS gate record's `covers`, keeps the newest record per `(kind, by)`, and returns `PASS` when the newest gate is PASS with `gate.result == "pass"` and `tests.failed == 0` (when `require_gate: true`), at least `min_reviews` (default 1) distinct reviewers passed, and no kept review is FAIL. Equal-tree merge rescue (`merge_rescue: true`) also passes a merge commit whose tree equals a non-first parent that passes. Malformed or mismatched (`sha`/`tree`) lines increment `bad_lines` and never grant.
+- Policy `"proof"` keys: `notes_ref` (`refs/notes/cfn-proof`), `min_reviews` (1), `require_gate` (true), `require_for_landed` (false; when true, `move ... landed` refuses non-PASS proof), `allow_paths` (`[]`), `allow_paths_max_commits` (16), `remote` (`null`).
+- Built-in probes: `git-landed` attaches best-effort `facts.proof` when `landed` is true; `git-landed-proof` requires both `git-landed` and a `PASS` proof verdict (on `refs.sha` or the landing commit on main), reporting `missing=["PASS proof for <sha>"]` otherwise.
+- CLI exit codes:
+  - `proof add`: 0 ok, 2 bad input / validation error, 3 git error or push failed after retries.
+  - `proof show`: 0 found, 1 no note, 2 bad input, 3 git error.
+  - `proof verify`: 0 PASS, 1 FAIL or NOPROOF, 2 bad input, 3 git error.
+  - `proof fetch` / `proof push`: 0 ok, 2 bad input, 3 git error (`push` fetches, merges via `cat_sort_uniq`, and retries up to 3 times on non-fast-forward).
+  - `proof import-review`: 0 ok, 1 not a `PASS|FAIL <sha>` verdict file, 2 bad input, 3 git error.
+  - `proof list`: 0 ok, 2 bad input, 3 git error.
+- Server receive lock (`server/cfn-proof-receive.py`, `server/cfn-proof-lock.sh`, `server/install-remote.sh`):
+  - Installs into a bare repo as `hooks/pre-receive` (chaining any existing hook as `pre-receive.local`), running `python3 -I hooks/cfn-proof/cfn-proof-receive.py` with a standalone copy of `proof_format.py` and a 20 s per-push timeout.
+  - Enforces add-only updates (no delete, no non-fast-forward, valid JSONL within 64 KiB / 200 lines) on `refs/notes/cfn-proof` and refuses deletes or unproved pushes to `cfn-proof.protected` (default `refs/heads/main`), reading quarantined objects for `--atomic` pushes.
+  - Config (`git config` on the bare repo): `cfn-proof.mode` (`warn` default, `enforce`, `off`), `cfn-proof.protected` (`refs/heads/main`), `cfn-proof.min-reviews` (1), `cfn-proof.require-gate` (true), `cfn-proof.allow-paths` (`planning/fleet-main/roster.tsv`), `cfn-proof.allow-paths-max-commits` (16), `cfn-proof.merge-rescue` (true).
+  - Admin verbs (`cfn-proof-lock.sh <verb> <bare>`): `install`, `uninstall` (restores `.local`), `status`, `mode warn|enforce|off`, `check <sha>`, `off --hours N --reason "..."` (N <= 24, writes `<bare>/cfn-proof/BYPASS`), `on` (removes `BYPASS`). Exit codes: 0 ok, 2 usage, 3 not a bare repo / unwritable hooks / python3 < 3.8.
+  - Emergency bypass (server file only, never push options): use `cfn-proof-lock.sh off <bare> --hours N --reason "..."` (auto-expires, logged to `<bare>/cfn-proof/lock.log`), or `mode warn`, or last-resort `mv <bare>/hooks/pre-receive <bare>/hooks/pre-receive.off`. Rollout criterion: 7 days in `warn` mode, then 3 clean days with 0 `WOULD REFUSE` lines before switching to `enforce`.
 
 ## Discover
 Tasks are never seeded by hand: `discover` reads the policy `"discover"` sources and upserts through the import path (aliases, collisions held, one transaction per row). Example sources (MDTWII review files, handoff READY lines, lanes.tsv starts, fleet/land branches): `templates/policy.discover.example.json`.
@@ -111,10 +135,10 @@ Read-only: `status` and `query` open the ledger with SQLite `mode=ro` and `PRAGM
 - Exit: 0 clean, 1 breaches or probe failures, 2 zero tasks / ledger unreadable / bad policy. Heartbeat written every run.
 
 ## Probes
-Command protocol: stdin JSON task list, stdout `{task_id: {facts}}`; only `"landed": true` (a JSON bool) counts. Map a name to a command under `probes` in policy; built-in names (`git-landed`) cannot be overridden. Land probe ref age: 0 after a successful fetch (`fetch: true`; a failed fetch is a probe failure), otherwise from the ref's own reflog. Built-in: `git-landed` (`"$CT" probe git-landed < tasks.json`).
+Command protocol: stdin JSON task list, stdout `{task_id: {facts}}`; only `"landed": true` (a JSON bool) counts. Map a name to a command under `probes` in policy; built-in names (`git-landed`, `git-landed-proof`) cannot be overridden. Land probe ref age: 0 after a successful fetch (`fetch: true`; a failed fetch is a probe failure), otherwise from the ref's own reflog. Built-ins: `git-landed` (`"$CT" probe git-landed < tasks.json`) and `git-landed-proof` (`"$CT" probe git-landed-proof < tasks.json`).
 
 ## Not in Phase A
 Watch tasks, L2 reassignment, action executor, handoff, digest, Gantt rendering (only `export --format gantt` rows), tmux/activity probes, rework detection.
 
 ## Tests
-`tests/test-cfn-tasks.sh` (AC1-AC10, batch B1: G1-G13, block/park, Gantt); `tests/test-cfn-tasks-discover.sh` (B2a discover: D1-D13).
+`tests/test-cfn-tasks.sh` (AC1-AC10, batch B1: G1-G13, block/park, Gantt); `tests/test-cfn-tasks-discover.sh` (B2a discover: D1-D13); `tests/test-cfn-proof.sh` (P1-P13); `tests/test-cfn-proof-receive.sh` (R1-R12).
