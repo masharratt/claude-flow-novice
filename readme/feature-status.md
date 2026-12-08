@@ -11,7 +11,7 @@
 |---|---|
 | prod | 0 |
 | beta | 2 |
-| dev | 36 |
+| dev | 35 |
 | stub | 2 |
 | deprecated | 0 |
 
@@ -52,7 +52,6 @@ Authored capabilities come first. Directory entries are an inventory, not indepe
 | Fleet workers on a remote host | beta | fleet spawn --host runs a worker on a server over ssh, inside Claude's Bash sandbox and a systemd CPU/memory scope, with Edit deny rules on the server deny list. The Mac roster stays authoritative: the worker commits locally and reports to a server outbox and, through its mail hook, to the master by mail (fleet watch applies it; fleet sync pulls the files by hand or while the mailbox is down), land fetches the lane from the fleet clone and refuses diffs outside claims. | fleet-roster | Source changed; explanation needs review. First real lane (MDTWII WS350, docs) ran end to end 2026-10-13. Host sandbox, caps and no-push landing added 2026-10-13 and pass the stub-ssh suites; not yet run on the live server. |
 | Agent mailbox between sessions | beta | Sessions mail each other across machines and people over one hosted Redis. Readers build inbox keys themselves, quarantine forged to/from and show each msg_id once (a retried queued send is not stored twice, and the listener never wakes a session for a repeat); sessions can claim stable role names; fleet workers get coordinator mail from their master and queue outgoing mail that the hook sends from a detached drain; a name already held by another live pane on the host is refused and the session gets its own (claimed name, then status-bar name, then project-id); a watcher wakes idle tmux panes (a new key starts just before its sessions' first heartbeat); room mail is shown at the next prompt and never wakes a pane; the hook shows held mail first and alone, reads project and person inboxes only on a prompt (in parallel), and plain read prints "No new mail." when empty; mailbox.sh stats flags loops and floods from the log; inside the Claude Code sandbox, redis-cli reaches the server through a local relay over the sandbox proxy. | - | Source changed; explanation needs review. Stages 1-4 live on the Mac and the VPS. Stages 4b, 5 and the CFN side of 6 (fleet workers on the mailbox: role names, coordinator tier, worker outbound queue, mesh rules: main-checkout project names, room mail never wakes, mailbox.sh stats) pass the offline suites; not yet deployed, and live ACL users need ~claim:<owner>:* and ~alias:<owner>:* first. |
 | Closing fleet tasks on proof, not on messages | dev | One task ledger and a dry-by-default reconciler: a task reaches landed only when a probe finds its work on main, and overdue tasks walk a deduped escalation ladder. | Python 3 with sqlite3, git; cfn-mailbox only when policy enables mail. | Source changed; explanation needs review. Phase A only: no watch tasks, L2 reassign, action executor, handoff, Gantt view or tmux probes. See the capability page for full limits. |
-| Scheduled jobs engine (cfn-schedule) | dev | Declarative #cfn-schedule v1 TSV registry, dry-by-default crontab and systemd user-unit installer with backup/rollback, live inventory check, flock run wrapper, and grouped dead-man alerting. | Python 3 stdlib, bash, flock; cfn-mailbox for deadman --act mail. | Implemented and verified against tests/test-cfn-schedule.sh (147 assertions) and live-copy fixtures; not yet installed on any host. |
 | api-gateway | dev | Express JWT authentication service that issues, refreshes, revokes and validates access tokens with Redis backing, rate limiting and shell test suites for gateway callers. | - | Source changed; explanation needs review. Curated status |
 | artifacts | dev | Storage area for agent task outputs: project scope schema SQL with validation queries and example agent workspace deliverables. Mostly one-off outputs, not maintained product code. | - | Source changed; explanation needs review. Curated status |
 | benchmark | dev | Benchmark suite measuring CFN infrastructure options: Node versus Rust message bus throughput, agent messaging latency, load tests and spawn cost, driven by one runner script. | - | Source changed; explanation needs review. Curated status |
@@ -555,7 +554,7 @@ Fleet task state was split across plans, start and end logs, mail and session co
 2. **Move stages, with proof for landed**: move changes the stage and writes an append-only event. A move to landed first runs the land probe and is refused unless it reports landed. A reply or note never moves a stage.
    Source: `.claude/skills/cfn-tasks/lib/ops.py:92`
 
-3. **Probe reality and landing proof**: The land probe compares the task's sha or branch with a freshly fetched main ref using patch equivalence and attaches best-effort proof verdicts from `refs/notes/cfn-proof`. `git-landed-proof` and `proof.require_for_landed` enforce a PASS proof record; `server/cfn-proof-receive.py` enforces add-only notes and protected-ref proofs on the bare repo.
+3. **Probe reality**: The land probe compares the task's sha or branch with a freshly fetched main ref using patch equivalence, so rebased or squashed landings count; a stale ref is a probe failure.
    Source: `.claude/skills/cfn-tasks/lib/landprobe.py:70`
 
 4. **Reconcile**: reconcile runs the stage probes, auto-moves passed or landing tasks to landed on proof, then checks deadlines and structural breaches. Dry by default; --act enables moves and mail.
@@ -593,10 +592,6 @@ Reviewed: 2026-12-07
 - `.claude/skills/cfn-tasks/lib/reconcile.py:210`: The reconciler auto-moves passed or landing tasks to landed on probe proof, re-reading the stage inside the transaction. (source changed; review needed)
 - `.claude/skills/cfn-tasks/SKILL.md:45`: Skill contract: model, reconcile behavior and what is not in Phase A. (source changed; review needed)
 - `docs/FEATURE_cfn-tasks.md:40`: Design: principles, probes, ladder, rollout phases and acceptance criteria.
-- `.claude/skills/cfn-tasks/lib/proof_format.py`: Standalone proof schema validator, git-notes reader, verdict engine, merge rescue, and allow_paths walk.
-- `.claude/skills/cfn-tasks/lib/proof.py`: CLI verbs (`proof add|show|verify|fetch|push|import-review|list`).
-- `.claude/skills/cfn-tasks/server/cfn-proof-receive.py`: Server pre-receive lock hook, installer (`cfn-proof-lock.sh`), and remote deployer (`install-remote.sh`).
-- `tests/test-cfn-proof.sh` and `tests/test-cfn-proof-receive.sh`: Landing proof CLI and temp-bare-repo server receive hook suites (P1-P13, R1-R12).
 - `tests/test-cfn-tasks.sh:91`: Acceptance suite for AC1-AC10; evidence of coverage, not of a passing run today. (source changed; review needed)
 <!-- /wiki:enrich -->
 
