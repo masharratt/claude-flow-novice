@@ -35,6 +35,14 @@ cat > "$TEST_TMP/bin/curl" <<'STUB'
 # test stub for curl: log argv, scripted rc via JEV_CURL_RC, response body
 # served from the file named by JEV_CURL_BODY_FILE
 printf 'curl %s\n' "$*" >> "${JEV_CURL_LOG:-/dev/null}"
+# keep a copy of a --data-binary @file body (the caller deletes its temp file)
+prev=
+for a in "$@"; do
+    if [ "$prev" = "--data-binary" ] && [ "${a#@}" != "$a" ] && [ -n "${JEV_CURL_BODY_COPY:-}" ]; then
+        cp "${a#@}" "$JEV_CURL_BODY_COPY"
+    fi
+    prev=$a
+done
 if [ "${JEV_CURL_RC:-0}" = "0" ] && [ -n "${JEV_CURL_BODY_FILE:-}" ]; then
     cat "${JEV_CURL_BODY_FILE}"
 fi
@@ -55,6 +63,8 @@ assert_success "caller script parses (bash -n)" bash -n "$SCRIPT"
 # Isolated fake repo root: the settings fallback must not see the real key.
 mkdir -p "$FAKE_ROOT/.claude/cfn-scripts"
 cp "$SCRIPT" "$FAKE_ROOT/.claude/cfn-scripts/jev-systemone.sh"
+mkdir -p "$FAKE_ROOT/.claude/cfn-scripts/lib"
+cp "$PROJECT_ROOT/.claude/cfn-scripts/lib/jev-multipart.py" "$FAKE_ROOT/.claude/cfn-scripts/lib/"
 CALLER="$FAKE_ROOT/.claude/cfn-scripts/jev-systemone.sh"
 chmod +x "$CALLER"
 
@@ -163,5 +173,98 @@ export TYPESAFE_API_KEY=test-key-env-123
 run_caller '{"state":{}}'
 assert_equals "3" "$RC" "stdin without questions exits 3"
 assert_equals "0" "$(( $(wc -l < "$CURL_LOG") ))" "no curl call on invalid stdin"
+
+# --- image requests (2026-12-08, MDTWII asset tagging) ---------------------------
+# jpeg FILE W H [sof]: a synthetic JPEG header with a SOF0 (baseline, default) or
+# SOF2 (progressive) frame of W x H. The caller only reads the frame header.
+jpeg() {
+    python3 - "$1" "$2" "$3" "${4:-192}" <<'PY'
+import sys
+path, w, h, sof = sys.argv[1], int(sys.argv[2]), int(sys.argv[3]), int(sys.argv[4])
+frame = bytes([0xFF, sof, 0, 17, 8]) + h.to_bytes(2, "big") + w.to_bytes(2, "big") + bytes([3] + [1, 0x11, 0] * 3)
+if sof != 192:  # a later baseline frame must not rescue a non-baseline image
+    frame += bytes([0xFF, 192, 0, 17, 8]) + h.to_bytes(2, "big") + w.to_bytes(2, "big") + bytes([3] + [1, 0x11, 0] * 3)
+open(path, "wb").write(b"\xff\xd8" + frame + b"\x00" * 64 + b"\xff\xd9")
+PY
+}
+IMG_OK="$TEST_TMP/ok.jpg";   jpeg "$IMG_OK" 512 512
+IMG_SMALL="$TEST_TMP/small.jpg"; jpeg "$IMG_SMALL" 256 256
+IMG_PROG="$TEST_TMP/prog.jpg";   jpeg "$IMG_PROG" 512 512 194
+export JEV_CURL_BODY_COPY="$TEST_TMP/last-body"
+image_request() { # FILE [REF]
+    local ref=${2:-thumb1}
+    printf '{"state":{"thumbnail":"%s"},"assets":{"%s":{"type":"image","file":"%s"}},"questions":{"material_main":{"type":"choice","instructions":"Which material is visible in thumbnail?","criteria":{"brick":"Fired clay bricks","none_or_unclear":"unclear"}}}}' "$ref" "$ref" "$1"
+}
+IMG_BODY="$TEST_TMP/img-body.json"
+printf '{"model":"jev-1.14.0","answers":{"material_main":{"type":"choice","choice":"brick","confidence":1.0}},"usage":{"input_tokens":1106,"output_tokens":49}}' > "$IMG_BODY"
+
+log_step "CASE image: one multipart POST with the image header"
+reset_case; rm -f "$JEV_CURL_BODY_COPY"
+export TYPESAFE_API_KEY=test-key-env-123
+export JEV_CURL_BODY_FILE="$IMG_BODY"
+run_caller "$(image_request "$IMG_OK")"
+assert_equals "0" "$RC" "image request exits 0"
+assert_equals "" "$ERR" "no stderr on image success"
+assert_contains "$OUT" '"choice":"brick"' "image answer on stdout"
+assert_contains "$OUT" '"model":"jev-1.14.0"' "resolved model kept on image responses"
+assert_contains "$(cat "$CURL_LOG")" "TypeSafe-Danger-Zone-Images: true" "image header sent"
+assert_contains "$(cat "$CURL_LOG")" "content-type: multipart/form-data; boundary=" "multipart content type"
+assert_contains "$(cat "$CURL_LOG")" "--max-time 4" "default timeout unchanged"
+assert_equals "1" "$(( $(wc -l < "$CURL_LOG") ))" "exactly one POST"
+BODY_TXT=$(LC_ALL=C tr -c '[:print:]\n' '.' < "$JEV_CURL_BODY_COPY" 2>/dev/null || true)
+assert_contains "$BODY_TXT" 'name="request"' "first part is the JSON request"
+assert_contains "$BODY_TXT" '"assets": {"thumb1": {"type": "image", "part": "thumb1"}}' "request names the image part"
+assert_contains "$BODY_TXT" 'name="thumb1"; filename=' "image part present"
+assert_not_contains "$BODY_TXT" "$IMG_OK" "local file path never sent"
+FIRST=$(grep -an 'name=' "$JEV_CURL_BODY_COPY" | head -1)
+assert_contains "$FIRST" 'name="request"' "JSON part comes before the image"
+
+log_step "CASE image: JEV_MAX_TIME raises the timeout"
+reset_case
+export TYPESAFE_API_KEY=test-key-env-123 JEV_CURL_BODY_FILE="$IMG_BODY" JEV_MAX_TIME=20
+run_caller "$(image_request "$IMG_OK")"
+unset JEV_MAX_TIME
+assert_equals "0" "$RC" "JEV_MAX_TIME=20 exits 0"
+assert_contains "$(cat "$CURL_LOG")" "--max-time 20" "timeout from JEV_MAX_TIME"
+
+log_step "CASE image: rejected before any send"
+for bad in small prog relative missing badref unused; do
+    reset_case
+    export TYPESAFE_API_KEY=test-key-env-123 JEV_CURL_BODY_FILE="$IMG_BODY"
+    case $bad in
+        small)    in=$(image_request "$IMG_SMALL") ;;
+        prog)     in=$(image_request "$IMG_PROG") ;;
+        relative) in=$(image_request "ok.jpg") ;;
+        missing)  in=$(image_request "$TEST_TMP/nope.jpg") ;;
+        badref)   in=$(image_request "$IMG_OK" 'request') ;;
+        unused)   in=$(image_request "$IMG_OK" | sed 's/"thumbnail":"thumb1"/"thumbnail":"other"/') ;;
+    esac
+    run_caller "$in"
+    assert_equals "3" "$RC" "image $bad exits 3"
+    assert_equals "0" "$(( $(wc -l < "$CURL_LOG") ))" "image $bad: no curl call"
+    assert_equals "1" "$(( $(wc -l < "$STDERR_FILE") ))" "image $bad: one stderr line"
+done
+
+log_step "CASE stdin over 1 MiB is refused, not truncated"
+reset_case
+export TYPESAFE_API_KEY=test-key-env-123
+BIG=$(python3 -c 'print("{\"state\":{\"x\":\"" + "a"*1100000 + "\"},\"questions\":{}}")')
+run_caller "$BIG"
+assert_equals "3" "$RC" "oversized stdin exits 3"
+assert_equals "0" "$(( $(wc -l < "$CURL_LOG") ))" "oversized stdin: no curl call"
+
+log_step "CASE invalid JEV_MAX_TIME"
+reset_case
+export TYPESAFE_API_KEY=test-key-env-123 JEV_MAX_TIME=abc
+run_caller "$(request S001)"
+unset JEV_MAX_TIME
+assert_equals "3" "$RC" "invalid JEV_MAX_TIME exits 3"
+
+log_step "CASE text path output unchanged (no model key)"
+reset_case
+export TYPESAFE_API_KEY=test-key-env-123 JEV_CURL_BODY_FILE="$GOOD_BODY"
+run_caller "$(request S001)"
+assert_not_contains "$OUT" '"model"' "text output keeps the {answers,usage} shape"
+assert_not_contains "$(cat "$CURL_LOG")" "Danger-Zone" "text path sends no image header"
 
 print_test_summary
