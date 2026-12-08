@@ -63,7 +63,7 @@ max_time="${JEV_MAX_TIME:-4}"
 # below is unchanged.
 if printf '%s' "$input" | jq -e 'has("assets")' >/dev/null 2>&1; then
     command -v python3 >/dev/null 2>&1 || die 3 "python3 not found on PATH"
-    work=$(mktemp -d "${TMPDIR:-/tmp}/jev-systemone.XXXXXX") || die 3 "mktemp failed"
+    work=$(mktemp -d "${TMPDIR:-/tmp}/jev-systemone.XXXXXX") || { die 3 "mktemp failed"; }
     trap 'rm -f "$work/request"; rmdir "$work" 2>/dev/null' EXIT
     if ! ctype=$(printf '%s' "$input" | python3 "$SCRIPT_DIR/lib/jev-multipart.py" "$model" "$work/request" 2>"$work/err"); then
         why=$(head -c 200 "$work/err" | tr '\n' ' '); rm -f "$work/err"
