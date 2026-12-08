@@ -56,7 +56,7 @@ Commands:
         [--prompt TEXT | --prompt-file PATH] [--dry-run] [--no-sandbox]
         [--bin PATH] [--args STR] [--banner-regex RE]
         [--trust-timeout S] [--banner-timeout S]
-        [--socket SOCK]
+        [--socket SOCK] [--owner ADDR]
   send NAME TEXT... [--socket SOCK]
   status [NAME] [--socket SOCK]
   capture NAME [--lines N] [--socket SOCK]
@@ -104,7 +104,7 @@ _ta_next_arg() { # _ta_next_arg FLAG NAME — die 2 when a flag lacks its value
 
 cmd_spawn() {
   local name="" engine="" model="" cwd="" prompt="" prompt_file="" dry_run=0 sandbox_off=0
-  local bin_ov="" args_ov="" banner_ov="" trust_timeout="" banner_timeout=""
+  local bin_ov="" args_ov="" banner_ov="" trust_timeout="" banner_timeout="" owner=""
   while [ $# -gt 0 ]; do
     case "$1" in
       --engine)      _ta_next_arg "$1" "${2:-}"; engine="$2"; shift 2 ;;
@@ -127,6 +127,8 @@ cmd_spawn() {
       --banner-timeout) _ta_next_arg "$1" "${2:-}"; banner_timeout="$2"; shift 2 ;;
       --dry-run)     dry_run=1; shift ;;
       --no-sandbox)  sandbox_off=1; shift ;;
+      --owner)       _ta_next_arg "$1" "${2:-}"; owner="$2"; shift 2 ;;
+      --owner=*)     owner="${1#--owner=}"; shift ;;
       -*)            _ta_die 64 "spawn: unknown option $1" ;;
       *)             [ -z "$name" ] || _ta_die 64 "spawn: unexpected argument $1"
                      name="$1"; shift ;;
@@ -324,6 +326,15 @@ cmd_spawn() {
   else
     unset_raw="${unset_raw:+$unset_raw,}MAILBOX_SESSION"  # never inherit the master's name
   fi
+  # Lane owner for cfn-agent-status (2026-12-07): the lane mails its state
+  # (waiting/done/stuck/ended) to whoever started it. Default: this session's
+  # mailbox name; none known -> the hook falls back to <project>-master.
+  local own_line
+  own_line=$(_ta_owner_lines "$owner") || _ta_die 64 "spawn: bad --owner or CFN_TASK_ID (reason above)"
+  if [ -n "$own_line" ]; then
+    resolved="${resolved:+$resolved$'\n'}$own_line"
+    [ "$dry_run" != 1 ] || printf '# pane env (launch script): %s\n' $own_line
+  fi
 
   # BUG codex-no-banner (11-04): the pane resolved the engine itself; with
   # codex gone from every PATH, `exec codex` killed the pane and spawn showed
@@ -369,6 +380,12 @@ cmd_spawn() {
   bin_q=$(printf '%q' "$bin")
   [ -z "$cmail" ] || bin_q="$(printf '%q' "$cmail") --name $(printf '%q' "${mbx_line#MAILBOX_SESSION=}") --"
   for w in ${words[@]+"${words[@]}"}; do bin_q+=" $(printf '%q' "$w")"; done
+  # cfn-agent-status codex hook: codex keeps one notify program, so a later -c
+  # notify replaces codex-mail.sh's and chains to it (codex-notify.sh --chain).
+  local cnotify="${HOME:-}/.claude/skills/cfn-agent-status/hooks/codex-notify.sh"
+  if [ -n "$cmail" ] && [ -f "$cnotify" ]; then
+    bin_q+=" -c $(printf '%q' "notify=[\"bash\",\"$cnotify\",\"--chain\",\"$cmail\",\"${mbx_line#MAILBOX_SESSION=}\"]")"
+  fi
   bin_q+="$sbx_q"
   for u in ${unset_raw//,/ }; do
     [[ "$u" =~ ^[A-Za-z_][A-Za-z0-9_]*$ ]] || _ta_die 65 "spawn: engine '$engine' unset list holds a bad name '$u'"
