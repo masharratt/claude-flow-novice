@@ -9,6 +9,7 @@ import sqlite3
 import sys
 
 import conditions
+import discover
 import held
 import importer
 import ops
@@ -39,7 +40,9 @@ def cmd_reconcile(args, repo, policy, path, now, rule):
             return 0
     try:
         conn = connect(path, create=False, rule=rule, upgrade=args.act)  # dry never migrates
+        pre, pre_code = _discover_first(conn, policy, repo, now, path, args.act)
         lines, summary, code = rec.reconcile(conn, policy, repo, now, args.act, quiet=args.quiet)
+        lines, code = pre + lines, max(code, pre_code)
     except LedgerError as exc:
         lines, summary, code = [f"LEDGER {exc}"], empty, 2
     except sqlite3.Error as exc:
@@ -55,6 +58,40 @@ def cmd_reconcile(args, repo, policy, path, now, rule):
         for item in lines:
             print(item)
         print(line)
+    return code
+
+
+def _discover_first(conn, policy, repo, now, path, act):
+    """policy discover_on_reconcile: discover --apply at the start of reconcile --act (inside its lock)."""
+    if not (act and policy.get("discover_on_reconcile")):
+        return [], 0
+    lines, counts, code = discover.run(conn, policy, repo, now, path, apply=True)
+    # A dead source is a probe-style failure here: reported, exit 1 at most (2 stays "ledger unreadable").
+    lines = [f"PROBE-FAIL discover:{ln.split()[1].split('=', 1)[1]} dead {' '.join(ln.split()[2:])}"
+             if ln.startswith("DEAD ") else ln for ln in lines]
+    return [*lines, f"DISCOVER {discover.summary_line(counts)}"], min(code, 1)
+
+
+def cmd_discover(args, repo, policy, path, now, rule):
+    """Dry by default (one rolled-back transaction; a missing ledger is read as an empty one)."""
+    discover.load_sources(policy, only=args.source)  # validate config/filter before creating a ledger
+    if args.apply:
+        conn = connect(path, create=True, rule=rule)
+    elif os.path.exists(path):
+        conn = connect(path, create=False, rule=rule, upgrade=False)
+    else:
+        conn = connect(":memory:", create=True, rule=rule)
+    lines, counts, code = discover.run(conn, policy, repo, now, path, args.apply, only=args.source)
+    line = discover.summary_line(counts)
+    if args.json:
+        print(json.dumps({"lines": lines, "summary": counts, "exit": code}, indent=2))
+        print(line, file=sys.stderr)
+        return code
+    if not args.apply:
+        print("discover dry: nothing written (--apply to write)")
+    for item in lines:
+        print(item)
+    print(line)
     return code
 
 
@@ -216,6 +253,8 @@ def run(argv):
         return 0
     if args.cmd == "reconcile":
         return cmd_reconcile(args, repo, policy, path, now, rule)
+    if args.cmd == "discover":
+        return cmd_discover(args, repo, policy, path, now, rule)
     if args.cmd == "probe":
         tasks = json.load(sys.stdin)
         print(json.dumps(probes.run(args.name, repo, policy, tasks), indent=2))

@@ -125,6 +125,11 @@ def build_parser():
     r.add_argument("--act", action="store_true")
     r.add_argument("--json", action="store_true")
     r.add_argument("--quiet", action="store_true", help="one line per breach + the summary line")
+    dv = sub.add_parser("discover", help="read policy \"discover\" sources and upsert tasks via the import path"
+                                         " (dry unless --apply)")
+    dv.add_argument("--apply", action="store_true", help="write (default: dry, nothing written)")
+    dv.add_argument("--source", help="run only this source")
+    dv.add_argument("--json", action="store_true")
     pr = sub.add_parser("probe", help="run a probe: JSON task list on stdin, facts on stdout")
     pr.add_argument("name")
     sub.add_parser("where", help="print ledger, policy (with rule and extends chain) and repo paths")

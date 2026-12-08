@@ -261,6 +261,20 @@ def _whoami():
     return None
 
 
+@contextmanager
+def acting(name):
+    """Run writes under another actor (e.g. discover:<source>), then restore the process actor."""
+    had, old = "value" in _actor, _actor.get("value")
+    _actor["value"] = validate_name("actor", name)
+    try:
+        yield
+    finally:
+        if had:
+            _actor["value"] = old
+        else:
+            _actor.pop("value", None)
+
+
 def actor():
     """--actor > CFN_TASKS_ACTOR > mailbox whoami session > "cli" (resolved once per process)."""
     if "value" not in _actor:

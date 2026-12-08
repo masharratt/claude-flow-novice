@@ -1,5 +1,5 @@
 {
-  "_doc": "cfn-tasks policy defaults. A project overrides any key in <repo>/.cfn-tasks/policy.json (or CFN_TASKS_POLICY); objects merge key by key. Limits live here as named keys, never as literals in code. \"ledger\": ledger path (~ expanded, relative = from the main worktree root); CFN_TASKS_DB beats it, the XDG state dir is the fallback. \"queries\": name -> one SELECT/WITH statement, run read-only by `cfn-tasks query <name>`. \"extends\": path of a policy to load first (this file overlays it). \"probe_overrides\": [{\"match\": {\"group\"|\"kind\": v}, \"stage\": s, \"probe\": p}], first match wins. Stage SLAs: sla_minutes per stage, null = no deadline; review also takes sla_start (to start) and sla_verdict (after review_started evidence).",
+  "_doc": "cfn-tasks policy defaults. A project overrides any key in <repo>/.cfn-tasks/policy.json (or CFN_TASKS_POLICY); objects merge key by key. Limits live here as named keys, never as literals in code. \"ledger\": ledger path (~ expanded, relative = from the main worktree root); CFN_TASKS_DB beats it, the XDG state dir is the fallback. \"queries\": name -> one SELECT/WITH statement, run read-only by `cfn-tasks query <name>`. \"extends\": path of a policy to load first (this file overlays it). \"probe_overrides\": [{\"match\": {\"group\"|\"kind\": v}, \"stage\": s, \"probe\": p}], first match wins. \"discover\": source list for `cfn-tasks discover` (kinds file-glob, tsv, json, git-branches; see templates/policy.discover.example.json); \"discover_on_reconcile\": run discover --apply at the start of reconcile --act. Stage SLAs: sla_minutes per stage, null = no deadline; review also takes sla_start (to start) and sla_verdict (after review_started evidence).",
   "ledger": null,
   "main_ref": {
     "remote": "origin",
@@ -82,5 +82,9 @@
   },
   "heartbeat_file": null,
   "queries": {},
-  "probe_overrides": []
+  "probe_overrides": [],
+  "discover": [],
+  "discover_on_reconcile": false,
+  "dead_report_runs": 3,
+  "fetch_timeout_s": 60
 }
