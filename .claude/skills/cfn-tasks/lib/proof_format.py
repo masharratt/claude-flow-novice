@@ -34,6 +34,7 @@ DEFAULT_CFG = {
     "allow_paths_max_commits": 16,
     "mode": "warn",
     "merge_rescue": True,
+    "merge_land": True,
 }
 
 
@@ -516,6 +517,39 @@ def _changed_paths(repo, parent, child, *, deadline=None):
     return [part.decode("utf-8", "surrogateescape") for part in raw.split(b"\0") if part]
 
 
+def merge_land_check(repo, notes_commit, sha, old_tip, cfg=None, *, deadline=None):
+    """Accept a land-tool merge: sha has exactly two parents, the first is the
+    ref's old tip, the second (the reviewed candidate) passes verdict(), and no
+    path in sha differs from both parents (so the merge adds no edits of its own;
+    a hand-resolved conflict counts as an edit). Returns {"allowed", "candidate",
+    "reason"}; reason is None when sha is not a merge at all.
+    """
+    conf = _merge_cfg(cfg)
+    if not conf.get("merge_land", True):
+        return {"allowed": False, "candidate": None, "reason": None}
+    full = resolve_commit(repo, sha, deadline=deadline)
+    parents = commit_parents(repo, full, deadline=deadline) if full else []
+    if len(parents) < 2:
+        return {"allowed": False, "candidate": None, "reason": None}
+    if len(parents) != 2:
+        return {"allowed": False, "candidate": None, "reason": f"merge {full[:12]} has {len(parents)} parents (merge_land takes two)"}
+    first, cand = parents
+    old_full = None if is_zero_sha(old_tip) else resolve_commit(repo, old_tip, deadline=deadline)
+    if not old_full or first != old_full:
+        return {"allowed": False, "candidate": cand,
+                "reason": f"merge {full[:12]} first parent {first[:12]} is not the old tip"}
+    res = verdict(repo, notes_commit, cand, conf, deadline=deadline)
+    if res["result"] != "PASS":
+        return {"allowed": False, "candidate": cand,
+                "reason": f"merge candidate {cand[:12]} is {res['result']}"}
+    edited = sorted(set(_changed_paths(repo, first, full, deadline=deadline))
+                    & set(_changed_paths(repo, cand, full, deadline=deadline)))
+    if edited:
+        return {"allowed": False, "candidate": cand,
+                "reason": f"merge {full[:12]} changes path(s) matching neither parent: {', '.join(edited[:5])}"}
+    return {"allowed": True, "candidate": cand, "reason": None}
+
+
 def allow_paths_walk(repo, notes_commit, sha, cfg=None, *, deadline=None):
     """Accept when first-parent ancestors of sha, at most N back, reach a PASS commit C
     and every commit in C..sha is single-parent and only touches allow_paths.
@@ -632,5 +666,9 @@ def read_git_config(repo, *, deadline=None):
     merge_rescue = _get("cfn-proof.merge-rescue")
     if merge_rescue is not None:
         cfg["merge_rescue"] = _parse_bool(merge_rescue, True)
+
+    merge_land = _get("cfn-proof.merge-land")
+    if merge_land is not None:
+        cfg["merge_land"] = _parse_bool(merge_land, True)
 
     return cfg

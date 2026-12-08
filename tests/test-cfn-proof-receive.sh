@@ -448,6 +448,62 @@ EOF
     eq 0 "$RC" "R13 a bare path with a space survives the remote shell ($OUT)"
 }
 
+# ---------------------------------------------------------------- R14
+# 2026-12-08: MDTWII's land tool merges the reviewed candidate with fresh main
+# and pushes that merge, so the merge commit itself never carries proof. Accept
+# it when its first parent is the old main tip, its second parent passes, and
+# every path in the merge matches one of the two parents (no new edits).
+r14_setup() { # name -> T, BASE (proved main tip), M (proved, main moved on), C (candidate off BASE)
+    fresh_bare "$1"
+    lk install "$T/origin.git"
+    lk mode "$T/origin.git" enforce
+    BASE=$(make_commit "$T/work" base.txt "base"); add_full_proof "$BASE"
+    ct proof push origin; gp "$T/work" push origin main
+    git -C "$T/work" checkout -q -b cand "$BASE"
+    C=$(make_commit "$T/work" feature.txt "candidate")
+    git -C "$T/work" checkout -q main
+    M=$(make_commit "$T/work" other.txt "main moved on"); add_full_proof "$M"
+    ct proof push origin; gp "$T/work" push origin main
+}
+test_r14_merge_landing() {
+    log_step "R14 GIVEN a land-tool merge of a proved candidate into fresh main, enforce accepts only clean merges"
+    r14_setup r14a
+    add_full_proof "$C"; ct proof push origin
+    git -C "$T/work" merge -q --no-ff -m "land candidate" cand
+    gp "$T/work" push origin main
+    eq 0 "$RC" "R14 clean merge of a proved candidate onto the old tip accepted ($OUT)"
+    has "$(cat "$T/origin.git/cfn-proof/lock.log")" "merge_land" "R14 lock.log names the merge rule"
+
+    r14_setup r14b
+    git -C "$T/work" merge -q --no-ff -m "land unproved" cand
+    gp "$T/work" push origin main
+    ne 0 "$RC" "R14 merge of an unproved candidate refused"
+
+    r14_setup r14c
+    add_full_proof "$C"; ct proof push origin
+    git -C "$T/work" merge -q --no-ff --no-commit cand
+    echo "sneaked in" > "$T/work/extra.txt"; git -C "$T/work" add extra.txt
+    git -C "$T/work" commit -qm "evil merge"
+    gp "$T/work" push origin main
+    ne 0 "$RC" "R14 merge adding a path from neither parent refused"
+    has "$OUT" "extra.txt" "R14 refusal names the new path"
+
+    r14_setup r14d
+    add_full_proof "$C"; ct proof push origin
+    make_commit "$T/work" other.txt "unproved on main" >/dev/null
+    git -C "$T/work" merge -q --no-ff -m "land on unproved main" cand
+    gp "$T/work" push origin main
+    ne 0 "$RC" "R14 merge whose first parent is not the old main tip refused"
+
+    r14_setup r14e
+    add_full_proof "$C"; ct proof push origin
+    git -C "$T/work" merge -q --no-ff --no-commit cand
+    echo "edited in merge" >> "$T/work/feature.txt"; git -C "$T/work" add feature.txt
+    git -C "$T/work" commit -qm "merge with an edit"
+    gp "$T/work" push origin main
+    ne 0 "$RC" "R14 merge that edits a candidate file refused"
+}
+
 test_r1_install_idempotent_and_chaining
 test_r2_enforce_without_proof
 test_r3_proof_first_then_main
@@ -461,4 +517,5 @@ test_r10_allow_paths
 test_r11_uninstall_restores_chained_hook
 test_r12_never_runs_files_from_pushed_tree
 test_r13_install_remote_through_ssh_semantics
+test_r14_merge_landing
 print_test_summary

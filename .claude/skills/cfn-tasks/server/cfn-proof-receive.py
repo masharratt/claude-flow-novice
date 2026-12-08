@@ -311,6 +311,14 @@ def run():
                 res_label = res["result"]
                 reasons = list(res["reasons"])
                 accepted = (res_label == "PASS")
+                if not accepted:
+                    ml = pf.merge_land_check(None, notes_commit, new, old, cfg, deadline=deadline)
+                    if ml["allowed"]:
+                        accepted = True
+                        res_label = "PASS"
+                        reasons = [f"merge_land(candidate={ml['candidate'][:12]})"]
+                    elif ml["reason"]:
+                        reasons.append(ml["reason"])
                 if not accepted and cfg.get("allow_paths"):
                     ap = pf.allow_paths_walk(None, notes_commit, new, cfg, deadline=deadline)
                     if ap["allowed"]:
