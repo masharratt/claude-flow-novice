@@ -1,0 +1,16 @@
+{
+  "kinds": [
+    {
+      "kind": "tmp-build",
+      "class": "build",
+      "ttl": "3d",
+      "about": "generic build output"
+    },
+    {
+      "kind": "agent-scratch",
+      "class": "scratch",
+      "ttl": "1d",
+      "about": "temporary agent scratch"
+    }
+  ]
+}

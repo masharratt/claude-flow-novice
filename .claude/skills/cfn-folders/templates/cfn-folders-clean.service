@@ -1,0 +1,6 @@
+[Unit]
+Description=CFN folder owner labels cleaner
+
+[Service]
+Type=oneshot
+ExecStart=%h/.claude/skills/cfn-folders/cli/cfn-folders clean --act --json

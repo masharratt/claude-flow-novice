@@ -76,6 +76,13 @@ blocked. A match that is `/`, a top-level or system folder, or `$HOME` or one
 of its main folders is ignored. Example line: `/mnt/wsl/churn/art/trials/*`
 lets art lanes delete anything inside `trials/<trial>/` without asking.
 
+**Folder owner labels (`cfn-folders`).** The `cfn-folders` cleaner consults
+`lib/rm-target-check.py` before deleting any expired folder and deletes only
+when the verdict is `allow` (a `trash` or deny verdict keeps the folder). A
+`.cfn-folder.json` label grants no extra allowance here: labelled folders
+outside temp, allow zones, rebuildable paths or configured scratch roots are
+still skipped.
+
 Tests: `tests/test-careful-guard-rm.sh`. For tests only: `CFN_CAREFUL_TEMP_ROOTS`
 (colon list) overrides the temp roots, `CFN_CAREFUL_ZONES_FILE` the zone
 config, `CFN_CAREFUL_AUDIT_FILE` the audit log, `CFN_TRASH_ROOT` the trash.

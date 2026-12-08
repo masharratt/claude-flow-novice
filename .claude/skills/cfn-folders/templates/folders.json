@@ -1,0 +1,10 @@
+{
+  "mode": "dry",
+  "dry_until": "2026-12-21",
+  "scan_roots": [
+    "/mnt/wsl/build",
+    "/mnt/wsl/churn"
+  ],
+  "scan_depth": 3,
+  "trash_verdict": "skip"
+}
