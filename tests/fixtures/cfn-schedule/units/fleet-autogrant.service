@@ -1,0 +1,8 @@
+[Unit]
+Description=MDTWII fleet: grant new lane claim requests (tools/dev/fleet-autogrant.sh)
+
+[Service]
+Type=oneshot
+WorkingDirectory=/home/masha/projects/MDTWII
+ExecStart=/bin/bash -lc 'tools/dev/fleet-autogrant.sh >> %h/.local/state/fleet-autogrant/log 2>&1'
+TimeoutStartSec=240

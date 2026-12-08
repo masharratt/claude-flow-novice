@@ -1,0 +1,8 @@
+#cfn-schedule v1 source=cfn-desk
+@host desktop tag=desk
+@host fly tag=fly
+@var desktop cfn {home}/projects/claude-flow-novice
+cfn-schedule-deadman	desktop	cron	*/5 * * * *	{home}/.claude/skills/cfn-schedule/cli/cfn-schedule deadman --act --quiet	michael/s/cfn-fixer	auto	stamp	-
+gg-repo-backup	desktop	cron	17 2 * * *	{cfn}/.claude/cfn-scripts/repo-backup/gg-repo-backup.sh >> {home}/.local/state/gg-repo-backup/cron.log 2>&1	michael/s/cfn-fixer	26h	file:{home}/.local/state/gg-repo-backup/cron.log	managed=0
+task-census	desktop	service	-	{home}/.claude/cfn-scripts/desktop-procs/task-census.sh --loop	michael/s/cfn-fixer	10m	active	managed=0
+nsc-tmo	fly	external	-	fly app nsc-tmo-cron	michael/me	-	none:runs on Fly, logs via fly logs	-

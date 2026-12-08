@@ -1,0 +1,65 @@
+# NSC TMO sync schedule MOVED to Fly.io (app: nsc-tmo-cron) on 2026-06-01.
+# All 13 jobs now run on the always-on Fly machine via supercronic.
+#   Source crontab:  tmo-integration-beta/ops/fly-cron/crontab
+#   Logs:            fly logs -a nsc-tmo-cron   (+ /home/masha/nsc-logs on the Fly volume)
+#   Pre-cutover backup of the old local crontab:
+#     /home/masha/nsc-logs/crontab-backups/crontab-pre-fly-cutover.bak
+# Do NOT re-add the local NSC jobs here - that would double the TMO API spend.
+
+# Daily wsl-cache purge (files >7d). Script: ~/bin/wsl-cache-janitor.sh, log: ~/.local/state/wsl-cache-janitor.log
+0 4 * * * /home/masha/bin/wsl-cache-janitor.sh
+
+
+# fireside-family: prod memgraph (local docker, tunnel-backed) daily backup
+17 3 * * * /home/masha/projects/fireside-family/services/rust-services/scripts/backup-memgraph.sh >> /home/masha/backups/memgraph/backup.log 2>&1
+# BEGIN GOLDEN GATE NIGHTLY TESTS
+0 2 * * 1,3,5 /bin/sh -c 'GG_NIGHTLY_HOME="${GG_NIGHTLY_HOME:-$HOME/.cache/gg-nightly}"; PATH="/home/masha/.nvm/versions/node/v24.14.0/bin:/mnt/c/Users/masha/AppData/Roaming/npm:/home/masha/.local/bin:/usr/bin:/usr/local/bin:/usr/bin:/bin" "/home/masha/projects-gg/gg-all-projects/scripts/nightly/run.sh" >> "$GG_NIGHTLY_HOME/cron.log" 2>&1'
+0 9 * * 1,3,5 /bin/sh -c 'GG_NIGHTLY_HOME="${GG_NIGHTLY_HOME:-$HOME/.cache/gg-nightly}"; PATH="/home/masha/.nvm/versions/node/v24.14.0/bin:/mnt/c/Users/masha/AppData/Roaming/npm:/home/masha/.local/bin:/usr/bin:/usr/local/bin:/usr/bin:/bin" "/home/masha/projects-gg/gg-all-projects/scripts/nightly/check-missed.sh" >> "$GG_NIGHTLY_HOME/cron.log" 2>&1'
+# END GOLDEN GATE NIGHTLY TESTS
+# Weekly (Sun 02:20, user 2026-11-17) GLB hardlink dedup of C: captures (tools/art/disk/glb_dedup.py; log+ledger in ~/.local/state/glb-dedup)
+20 2 * * 0 /bin/bash "$HOME/projects/MDTWII/tools/art/disk/run-weekly-storage.sh" dedup
+# Weekly MDTWII art storage report, Sunday 22:17 (user 2026-11-17; tools/art/storage/storage_report.py; reports in /mnt/wsl/art/trials/storage-reports)
+17 22 * * 0 /bin/bash "$HOME/projects/MDTWII/tools/art/disk/run-weekly-storage.sh" report
+* * * * * /bin/bash /home/masha/mdtwii-desk-wt/flow-live/tools/fleet/flow-check.sh --mail-once --editmode-queue >> /home/masha/.cache/mdtwii-master/flow-launcher.log 2>&1
+*/5 * * * * FLOW_MASTER_PANE=mdtwii:master /bin/bash /home/masha/projects/MDTWII/tools/fleet/flow-watchdog.sh >> /home/masha/.cache/mdtwii-master/flow-watchdog.log 2>&1
+* * * * * PATH=/usr/lib/wsl/lib:/mnt/c/Windows/System32:/mnt/c/Windows/System32/WindowsPowerShell/v1.0:/usr/local/bin:/usr/bin:/bin WSL_INTEROP=/run/WSL/1_interop /home/masha/projects/MDTWII/tools/art/unity_queue/unity_queue.sh run >> /home/masha/.cache/mdtwii-unity-queue.log 2>&1
+*/10 * * * * git -C /home/masha/mdtwii-desk-wt/flow-live fetch -q vps_personal main && git -C /home/masha/mdtwii-desk-wt/flow-live checkout -q --detach refs/remotes/vps_personal/main >> /home/masha/.cache/mdtwii-master/flow-live-refresh.log 2>&1  # keep the flow check on vps main (master checkout can be dirty)
+# Art desk flow check (user 11-18 approved; trial until 17:45 11-18; flow-live auto-refreshes from vps main)
+#ART-PAUSED-2026-11-30 (user: stop alerts until artwork resumes) * * * * * /bin/bash /home/masha/mdtwii-desk-wt/flow-live/tools/fleet/flow-check.sh --mail-once --state-dir /home/masha/.cache/mdtwii-art-flow --notify michael/s/mdtwii-art-desk --art-trials /mnt/wsl/art/trials >> /home/masha/.cache/mdtwii-art-flow-launcher.log 2>&1
+30 4 * * 0 cd /home/masha/mdtwii-desk-wt/flow-live && /usr/bin/python3 tools/art/disk/capture_prune.py --apply >> /home/masha/.cache/mdtwii-master/capture-prune.log 2>&1  # weekly capture prune (user-approved 11-18; quarantine + 7-day hold, undo via restore)
+*/2 * * * * cd /home/masha/mdtwii-desk-wt/flow-live && PATH=/usr/local/bin:/usr/bin:/bin:/mnt/c/Windows/System32/WindowsPowerShell/v1.0:/mnt/c/Windows/System32 /usr/bin/python3 tools/unity/em-queue/em_queue.py drain >> /home/masha/.cache/mdtwii-master/em-queue-drain.log 2>&1  # em-queue drainer (landed 1746f1458, installed 11-18 23:00)
+*/10 * * * * /bin/bash /home/masha/projects/MDTWII/tools/fleet/desk-main-update.sh >> /home/masha/.cache/mdtwii-master/desk-main-ff.log 2>&1  # replaces desk-ff (freshness R2, 761b30011): branch==main + ff-only
+*/5 * * * * /bin/bash /home/masha/mdtwii-desk-wt/standby-live/tools/fleet/master-standby/master-sync.sh >/dev/null 2>&1
+30 4 * * * cd /mnt/wsl/art/trials/art-storage-2026-11-24/retention-runs/implementation && nice -n 10 ionice -c3 /usr/bin/python3 -I /mnt/wsl/art/trials/art-storage-2026-11-24/retention-runs/implementation/daily_dup_scan.py >> /mnt/wsl/art/trials/art-storage-2026-11-24/retention-runs/dups/scan.log 2>&1  # art-storage daily REPORT-ONLY dup scan (USER RULING 2026-11-29 17:39Z); merge pass is never scheduled
+*/5 * * * * cd /home/masha/.cache/mdtwii-master/gantt && /usr/bin/node agents_tab.mjs >/dev/null 2>>/home/masha/.cache/mdtwii-master/agents-tab.log && /usr/bin/node merge-reports.mjs >/dev/null 2>>/home/masha/.cache/mdtwii-master/agents-tab.log  # agents tab every 5 min (user 12-02 17:03Z)
+*/5 * * * * PATH=/usr/local/bin:/usr/bin:/bin:/mnt/c/Windows/System32/WindowsPowerShell/v1.0:/mnt/c/Windows/System32 /home/masha/projects/MDTWII/tools/unity/em-queue/em-watch.sh >/dev/null 2>&1
+# master: keep mem-watch alive (tool audit 12-02: it died 13:13Z unnoticed)
+*/10 * * * * pgrep -f '^/bin/bash /home/masha/.cache/mdtwii-master/mem-watch[.]sh' >/dev/null || setsid /bin/bash /home/masha/.cache/mdtwii-master/mem-watch.sh >/dev/null 2>&1 < /dev/null &
+*/3 * * * * /home/masha/projects/MDTWII/tools/queue-pilot/queue-pilot.sh --host desk >> /home/masha/.cache/mdtwii-master/queue-pilot-cron.out 2>&1
+# BEGIN MDTWII AUDIT WATCHERS
+*/10 * * * * /usr/bin/systemd-cat -t mdtwii-ctx-watch /bin/bash /home/masha/mdtwii-desk-wt/flow-live/tools/fleet/run-registered.sh ctx-watch -- /usr/bin/python3 -B /home/masha/mdtwii-desk-wt/flow-live/tools/fleet/ctx-watch.py --alert --host vps_personal
+*/2 * * * * /usr/bin/systemd-cat -t mdtwii-idle-lane /bin/bash /home/masha/mdtwii-desk-wt/flow-live/tools/fleet/run-registered.sh idle-lane -- /usr/bin/python3 -B /home/masha/mdtwii-desk-wt/flow-live/tools/fleet/idle_lane.py
+*/9 * * * * /usr/bin/systemd-cat -t mdtwii-prompt-sweep /bin/bash /home/masha/mdtwii-desk-wt/flow-live/tools/fleet/run-registered.sh prompt-sweep -- /bin/bash /home/masha/mdtwii-desk-wt/flow-live/tools/fleet/prompt-sweep.sh
+*/10 * * * * /usr/bin/systemd-cat -t mdtwii-glm-quota /bin/bash /home/masha/mdtwii-desk-wt/flow-live/tools/fleet/run-registered.sh glm-quota -- /usr/bin/python3 -B /home/masha/mdtwii-desk-wt/flow-live/tools/fleet/glm-quota.py --alert
+# END MDTWII AUDIT WATCHERS
+*/5 * * * * test ! -f /home/masha/mdtwii-desk-wt/flow-live/tools/fleet/reply_tracker.py || /usr/bin/systemd-cat -t mdtwii-reply-tracker /bin/bash /home/masha/mdtwii-desk-wt/flow-live/tools/fleet/run-registered.sh reply-tracker -- /usr/bin/python3 -B /home/masha/mdtwii-desk-wt/flow-live/tools/fleet/reply_tracker.py check
+*/5 * * * * [ -f /home/masha/mdtwii-desk-wt/flow-live/tools/fleet/master-wake.sh ] && /usr/bin/systemd-cat -t mdtwii-master-wake /bin/bash /home/masha/mdtwii-desk-wt/flow-live/tools/fleet/master-wake.sh  # master-wake (user 2026-12-02): parallel audit with old prompts
+*/5 * * * * [ -f /home/masha/mdtwii-desk-wt/flow-live/tools/fleet/master-wake-watchdog.sh ] && /usr/bin/systemd-cat -t mdtwii-master-wake-wd /bin/bash /home/masha/mdtwii-desk-wt/flow-live/tools/fleet/master-wake-watchdog.sh
+17 2 * * * /home/masha/projects/claude-flow-novice/.claude/cfn-scripts/repo-backup/gg-repo-backup.sh >> /home/masha/.local/state/gg-repo-backup/cron.log 2>&1
+# Desktop fleet snapshot every 15 min (FLEET-RESTART landed 547c2046, 2026-12-04)
+*/15 * * * * export PATH=/usr/local/bin:/usr/bin:/bin; { mkdir -p "$HOME/.cache/mdtwii-master" && flock -n "$HOME/.cache/mdtwii-master/desk-snapshot.cron.lock" /bin/bash "$HOME/projects/MDTWII/tools/fleet/desk-restore.sh" periodic-snapshot; } 2>&1 | /usr/bin/systemd-cat -t mdtwii-desk-snapshot
+11,41 * * * * /bin/bash /home/masha/.cache/mdtwii-master/queue-efficacy.sh >> /home/masha/.cache/mdtwii-master/ops/queue-efficacy-cron.out 2>&1  # feeds master_wake queue check (re-added 12-04 16:48Z)
+# TOOL-IDLE-SERVER (tools desk 2026-12-05)
+*/5 * * * * $HOME/projects/MDTWII/tools/m2 fleet idle-server >/dev/null; node "$HOME/.cache/mdtwii-master/gantt/queue_metrics.mjs" >/dev/null
+# TOOL-GANTT-SYNC hourly (user ruling 12-05: cron on at landing; tools desk). Log keeps the last run only.
+0 * * * * cd /home/masha/projects/MDTWII && tools/m2 report gantt-sync 2>&1 | tail -n 400 > /home/masha/.cache/mdtwii-master/gantt-sync.log
+*/5 * * * * cd /home/masha/projects/MDTWII && tools/m2 report gantt-check >/dev/null 2>> /home/masha/.cache/mdtwii-master/gantt-sync.log.check
+# TOOL-QUEUE-BOARD (tools desk 2026-12-05); errors to ops/queue-board.err
+*/2 * * * * cd /home/masha/projects/MDTWII && python3 tools/report/queue_board/queue_board.py --quiet >/dev/null 2>>$HOME/.cache/mdtwii-master/ops/queue-board.err; node /home/masha/.cache/mdtwii-master/gantt/queue_board.mjs >/dev/null 2>>$HOME/.cache/mdtwii-master/ops/queue-board.err
+*/5 * * * * bash /home/masha/projects/MDTWII/tools/fleet/run-registered.sh dep-autostart -- python3 /home/masha/projects/MDTWII/tools/fleet/dep_autostart.py /mnt/wsl/art/trials/night-2026-12-05 --rules /home/masha/projects/MDTWII/tools/fleet/dep-autostart.toml --cron-log # MDTWII-DEP-AUTOSTART
+
+17 3 * * * '/home/masha/projects/MDTWII/tools/m2' art moves rebuild # MDTWII_MOVE_INDEX_ONE
+*/10 * * * * /home/masha/.cache/mdtwii-master/codex-usage-watch.sh >/dev/null 2>&1  # codex 5% watch (user 2026-12-07)
+*/15 * * * * bash $HOME/projects/MDTWII/tools/fleet/tasks/backup-ledger.sh >> $HOME/.cache/mdtwii-master/tasks/backup.log 2>&1 # MDTWII-TASKS-BACKUP
+*/5 * * * * CT_TIMEOUT=300 CT_STRICT=1 bash $HOME/projects/MDTWII/tools/fleet/tasks/ct reconcile --act --quiet >> $HOME/.cache/mdtwii-master/tasks/reconcile.log 2>&1 # MDTWII-TASKS-RECONCILE (master: --act kept, replaces direct cfn-tasks line)
+17 3 * * * bash $HOME/projects/MDTWII/tools/fleet/tasks/export-ledger.sh >> $HOME/.cache/mdtwii-master/tasks/export.log 2>&1 # MDTWII-TASKS-EXPORT

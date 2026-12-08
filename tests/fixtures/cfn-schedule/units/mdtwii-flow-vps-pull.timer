@@ -1,0 +1,10 @@
+[Unit]
+Description=MDTWII VPS flow snapshot (pull) timer
+
+[Timer]
+OnBootSec=10s
+OnUnitInactiveSec=60s
+AccuracySec=1s
+
+[Install]
+WantedBy=timers.target

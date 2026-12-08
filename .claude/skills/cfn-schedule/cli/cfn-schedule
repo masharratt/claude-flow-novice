@@ -1,0 +1,6 @@
+#!/usr/bin/env bash
+# cfn-schedule: scheduled-jobs registry, installer, inventory, and dead-man alarm.
+# Thin wrapper; logic lives in ../lib/*.py (Python 3 stdlib only).
+set -euo pipefail
+D="$(cd "$(dirname "$(readlink -f "${BASH_SOURCE[0]}")")" && pwd)"
+exec python3 -B "$D/../lib/cli.py" "$@"

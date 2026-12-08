@@ -1,0 +1,27 @@
+#cfn-schedule v1 source=cfn-desk
+# CFN-owned desktop schedule rows (non-MDTWII jobs, managed=0 watch-only except cfn-schedule-deadman).
+# Rollout note: cfn-schedule-deadman starts dry (--quiet) for 48h verification before switching to --act --quiet.
+@host desktop tag=desk
+@host fly tag=fly
+@var desktop cfn {home}/projects/claude-flow-novice
+# --- managed CFN dead-man watcher ---
+cfn-schedule-deadman	desktop	cron	*/5 * * * *	{home}/.claude/skills/cfn-schedule/cli/cfn-schedule deadman --quiet	michael/s/cfn-fixer	auto	stamp	managed=1
+# --- watch-only desktop cron jobs (managed=0) ---
+wsl-cache-janitor	desktop	cron	0 4 * * *	{home}/bin/wsl-cache-janitor.sh	michael/me	26h	file:{home}/.local/state/wsl-cache-janitor.log	managed=0
+backup-memgraph	desktop	cron	17 3 * * *	{home}/projects/fireside-family/services/rust-services/scripts/backup-memgraph.sh >> {home}/backups/memgraph/backup.log 2>&1	michael/me	26h	file:{home}/backups/memgraph/backup.log	managed=0
+gg-nightly-run	desktop	cron	0 2 * * 1,3,5	/bin/sh -c 'GG_NIGHTLY_HOME="${GG_NIGHTLY_HOME:-$HOME/.cache/gg-nightly}"; PATH="{home}/.nvm/versions/node/v24.14.0/bin:/mnt/c/Users/masha/AppData/Roaming/npm:{home}/.local/bin:/usr/bin:/usr/local/bin:/usr/bin:/bin" "{home}/projects-gg/gg-all-projects/scripts/nightly/run.sh" >> "$GG_NIGHTLY_HOME/cron.log" 2>&1'	michael/me	auto	file:{home}/.cache/gg-nightly/cron.log	managed=0
+gg-nightly-check-missed	desktop	cron	0 9 * * 1,3,5	/bin/sh -c 'GG_NIGHTLY_HOME="${GG_NIGHTLY_HOME:-$HOME/.cache/gg-nightly}"; PATH="{home}/.nvm/versions/node/v24.14.0/bin:/mnt/c/Users/masha/AppData/Roaming/npm:{home}/.local/bin:/usr/bin:/usr/local/bin:/usr/bin:/bin" "{home}/projects-gg/gg-all-projects/scripts/nightly/check-missed.sh" >> "$GG_NIGHTLY_HOME/cron.log" 2>&1'	michael/me	auto	file:{home}/.cache/gg-nightly/cron.log	managed=0
+gg-repo-backup	desktop	cron	17 2 * * *	{cfn}/.claude/cfn-scripts/repo-backup/gg-repo-backup.sh >> {home}/.local/state/gg-repo-backup/cron.log 2>&1	michael/s/cfn-fixer	26h	file:{home}/.local/state/gg-repo-backup/cron.log	managed=0
+# --- watch-only desktop systemd timers (managed=0) ---
+codex-session-reaper	desktop	timer	OnCalendar=*-*-* 05:50:00;Persistent=true	{home}/.local/bin/codex-session-reaper.sh	michael/me	auto	none:no heartbeat yet	managed=0
+work-snapshot	desktop	timer	OnBootSec=3min;OnUnitActiveSec=2min	{home}/.local/bin/work snapshot	michael/me	auto	none:no heartbeat yet	managed=0
+# --- watch-only desktop systemd services (managed=0) ---
+cfn-mailbox-watch	desktop	service	-	/bin/bash "{cfn}/.claude/skills/cfn-mailbox/mailbox-watch.sh" run	michael/s/cfn-fixer	10m	active	managed=0
+task-census	desktop	service	-	{home}/.claude/cfn-scripts/desktop-procs/task-census.sh --loop	michael/s/cfn-fixer	10m	active	managed=0
+wsl-memory-monitor	desktop	service	-	{home}/.local/bin/wsl-memory-monitor.sh	michael/me	10m	active	managed=0
+gg-chrome-cdp	desktop	service	-	/opt/google/chrome/chrome --user-data-dir={home}/.cache/ms-playwright-mcp/goldengate --remote-debugging-port=9223 --remote-debugging-address=127.0.0.1 --no-first-run --no-default-browser-check --restore-last-session	michael/me	-	exempt:long-running daemon, restarted by systemd	managed=0
+gg-dispatch-runner	desktop	service	-	{home}/projects-gg/gg-all-projects/node_modules/.bin/tsx scripts/dispatch-runner/main.ts	michael/me	10m	active	managed=0
+openwa-boot-start	desktop	service	-	{home}/.local/bin/openwa-boot-start.sh	michael/me	-	exempt:boot-time one-shot	managed=0
+work-restore	desktop	service	-	{home}/.local/bin/work restore	michael/me	-	exempt:boot-time one-shot	managed=0
+# --- external off-machine jobs ---
+nsc-tmo	fly	external	-	fly app nsc-tmo-cron	michael/me	-	none:runs on Fly, logs via fly logs	-

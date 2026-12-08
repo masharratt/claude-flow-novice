@@ -1,0 +1,9 @@
+[Unit]
+Description=Nightly MDTWII desktop storage expiry
+
+[Service]
+Type=oneshot
+ExecStart=/usr/bin/python3 -B %h/projects/MDTWII/tools/dev/nightly-expiry.py --dry-run --notify
+Nice=10
+IOSchedulingClass=idle
+TimeoutStartSec=45min

@@ -1,0 +1,6 @@
+[Unit]
+Description=Clean stale art build cache (older than 24 h)
+
+[Service]
+Type=oneshot
+ExecStart=%h/projects/MDTWII/tools/art/disk/art_cache_clean.sh

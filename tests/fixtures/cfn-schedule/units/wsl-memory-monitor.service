@@ -1,0 +1,13 @@
+[Unit]
+Description=WSL memory monitor (kills runaway non-essential processes over the memory threshold)
+
+[Service]
+Environment=MEMORY_CHECK_INTERVAL=30
+ExecStart=%h/.local/bin/wsl-memory-monitor.sh
+ExecStopPost=/bin/rm -f /tmp/wsl-memory-monitor.pid
+Restart=on-failure
+RestartSec=30
+Nice=10
+
+[Install]
+WantedBy=default.target

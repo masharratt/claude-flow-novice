@@ -1,0 +1,92 @@
+#!/usr/bin/env bash
+# cfn-job-run: run one scheduled command under a non-blocking flock and atomically
+# publish its start, end, exit code, and source commit to $STATE/stamps/<name>.json.
+# Touches $STATE/stamps/<name>.ok only on exit 0. Exits 75 if already running.
+set -uo pipefail
+
+if [ "$#" -lt 3 ] || [[ ! $1 =~ ^[a-z0-9][a-z0-9_-]{0,63}$ ]] || [ "$2" != "--" ]; then
+    echo 'usage: cfn-job-run <name> -- <command> [args...]' >&2
+    exit 2
+fi
+
+name=$1
+shift 2
+
+umask 077
+state="${CFN_SCHEDULE_STATE:-${XDG_STATE_HOME:-$HOME/.local/state}/cfn-schedule}"
+stamps="$state/stamps"
+mkdir -p -- "$stamps" || exit 1
+chmod 700 -- "$state" "$stamps" 2>/dev/null || true
+
+exec 9>"$stamps/$name.lock" || exit 1
+if ! flock -n 9; then
+    # Report holder comm only (never argv, which may carry secrets).
+    holders=''
+    pids=$(fuser -I "/proc/$$/fd/9" 2>/dev/null 9>&-) || pids=''
+    for pid in $pids; do
+        if [[ ! $pid =~ ^[0-9]+$ ]] || [ "$pid" = "$$" ]; then continue; fi
+        for fd in /proc/"$pid"/fd/*; do
+            [ "$fd" -ef "/proc/$$/fd/9" ] || continue
+            grep -q '^lock:.*FLOCK.*WRITE' "/proc/$pid/fdinfo/${fd##*/}" 2>/dev/null || continue
+            IFS= read -r command 2>/dev/null < "/proc/$pid/comm" || command=unknown
+            holders="${holders:+$holders, }$pid ($command)"
+            break
+        done
+    done
+    echo "cfn-job-run: $name already running (holders: ${holders:-unknown})" >&2
+    exit 75
+fi
+
+commit=unknown
+for argument in "$@"; do
+    case "$argument" in */*) ;; *) continue ;; esac
+    [ -f "$argument" ] || continue
+    resolved=$(readlink -f -- "$argument" 2>/dev/null) || continue
+    candidate=$(git -C "$(dirname "$resolved")" rev-parse --verify HEAD 2>/dev/null) || continue
+    [[ $candidate =~ ^[0-9a-f]{40}$ ]] || continue
+    git -C "$(dirname "$resolved")" ls-files --error-unmatch -- "$resolved" >/dev/null 2>&1 || continue
+    git -C "$(dirname "$resolved")" diff --quiet HEAD -- "$resolved" 2>/dev/null || continue
+    commit=$candidate
+    break
+done
+
+now_ts() {
+    if [ -n "${CFN_SCHEDULE_NOW:-}" ] && [[ "${CFN_SCHEDULE_NOW}" =~ ^[0-9]+$ ]]; then
+        printf '%s' "$CFN_SCHEDULE_NOW"
+    else
+        date -u +%s
+    fi
+}
+
+start=$(now_ts) || exit 1
+
+write_stamp() {
+    local ended=$1 status=$2 temp
+    temp=$(mktemp "$stamps/.$name.XXXXXX") || return 1
+    chmod 600 -- "$temp" 2>/dev/null || true
+    if ! printf '{"start":%s,"end":%s,"exit":%s,"commit":"%s"}\n' "$start" "$ended" "$status" "$commit" > "$temp"; then
+        rm -f -- "$temp"
+        return 1
+    fi
+    mv -f -- "$temp" "$stamps/$name.json"
+}
+
+write_stamp null null || exit 1
+
+# Close fd 9 before spawning the child so background grandchildren never hold the lock.
+"$@" 9>&-
+status=$?
+
+end=$(now_ts) || exit 1
+write_stamp "$end" "$status" || exit 1
+
+if [ "$status" -eq 0 ]; then
+    if [ -n "${CFN_SCHEDULE_NOW:-}" ] && [[ "${CFN_SCHEDULE_NOW}" =~ ^[0-9]+$ ]]; then
+        touch -d "@$end" -- "$stamps/$name.ok" || exit 1
+    else
+        touch -- "$stamps/$name.ok" || exit 1
+    fi
+    chmod 600 -- "$stamps/$name.ok" 2>/dev/null || true
+fi
+
+exit "$status"
