@@ -144,6 +144,25 @@ has forced-env F1 && ok "kill --all spared the forced-socket session" || bad "ki
 rc=0; "$EXE" list >/dev/null 2>&1 || rc=$?
 [ "$rc" -eq 65 ] && ok "list with nothing running exits 65" || bad "empty list rc=$rc"
 
+# 14. 2026-12-08 incident: killing the last session on a shared socket makes
+# tmux exit (exit-empty), so the shared server stops. kill must say so, and
+# only on the last one.
+tmux -L tmux-agents new-session -d -s sh1 "$FAKE"
+tmux -L tmux-agents new-session -d -s sh2 "$FAKE"
+OUT=$("$EXE" kill sh1 2>&1) && ok "kill sh1 (shared, one left) exits 0" || bad "kill sh1: $OUT"
+case "$OUT" in *stopped*) bad "kill sh1 claimed the server stopped: $OUT" ;; *) ok "kill sh1 does not claim the server stopped" ;; esac
+OUT=$("$EXE" kill sh2 2>&1) && ok "kill sh2 (last on shared) exits 0" || bad "kill sh2: $OUT"
+case "$OUT" in *"last session on shared socket tmux-agents"*stopped*) ok "kill sh2 says the shared server stopped" ;; *) bad "kill sh2 message: $OUT" ;; esac
+OUT=$("$EXE" kill F2 --socket forced-flag 2>&1) || bad "kill F2: $OUT"
+case "$OUT" in *"last session on shared socket forced-flag"*) ok "forced socket: last kill says so too" ;; *) bad "kill F2 message: $OUT" ;; esac
+
+# 15. a new spawn on the legacy shared socket warns (still allowed)
+ERR=$(spawn S1 --socket tmux-agents 2>&1 >/dev/null) || bad "spawn S1 --socket tmux-agents failed: $ERR"
+has tmux-agents S1 && ok "spawn on the legacy socket still works" || bad "S1 not on tmux-agents"
+case "$ERR" in *"shared server"*"leave out --socket"*) ok "spawn on the legacy socket warns" ;; *) bad "no legacy-socket warning: $ERR" ;; esac
+ERR=$(spawn S2 2>&1 >/dev/null) || true
+case "$ERR" in *"shared server"*) bad "per-lane spawn warned: $ERR" ;; *) ok "per-lane spawn does not warn" ;; esac
+
 echo ""
 echo "Results: $PASS passed, $FAIL failed, $TOTAL total"
 [ "$FAIL" -eq 0 ]

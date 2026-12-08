@@ -130,7 +130,7 @@ Subcommands and flags:
 | `status` | `[NAME]` | alive/DEAD + last lines; all sessions when NAME omitted |
 | `capture` | `NAME` | `--lines N` (default 40) |
 | `list` | | session names on every live `tmux-agents-*` socket plus legacy `tmux-agents` (only the forced socket when one is forced) |
-| `kill` | `NAME` or `--all` | `NAME` on its own lane server also stops that server and removes its socket file; `--all` runs `kill-server` on every lane socket plus legacy (only the forced socket when one is forced) |
+| `kill` | `NAME` or `--all` | `NAME` on its own lane server also stops that server and removes its socket file; `NAME` that was the last session on a shared socket (legacy or forced) prints that the shared server has stopped (tmux exits when empty); `--all` runs `kill-server` on every lane socket plus legacy (only the forced socket when one is forced) |
 | `watch` | `NAME` | `--result PATH` and `--notify ADDR` required; `--idle-min N` (default 10), `--interval S` (default 30), `--detach` (nohup/setsid, log in `$TMPDIR/tmux-agents-watch-NAME.log`; otherwise run it with `&` or `nohup`). Sends ONE `$HOME/.claude/skills/cfn-mailbox/mailbox.sh send ADDR` alert when the pane has been idle N minutes and PATH has not been written since the watch started; exits 0 when PATH's mtime is newer than the watch start (a file already there at start is ignored until rewritten, so a review round reusing one result file works) or the session ends. Idle = no working line (`esc to interrupt`, codex `Working (Ns`, agy `esc to cancel`, spinner) and an unchanged screen; the codex placeholder `Ask Codex to do anything` is not proof of idle. `TMUX_AGENTS_WATCH_UNIT` = seconds per minute (60) |
 
 Env knobs: `TMUX_AGENTS_SOCKET` (unset = per-lane servers; set = force that one socket),
@@ -283,8 +283,10 @@ them (it happened twice that day).
   dies before its banner) stops that server and deletes its socket file.
 - `--socket S` or a set `TMUX_AGENTS_SOCKET` forces ONE socket for every
   command, exactly as before (tests use this, plus `TMUX_TMPDIR` isolation).
+  `spawn --socket tmux-agents` still works but prints a note on stderr: one
+  server stop ends every lane on it, so leave out `--socket` for new lanes.
 - Code: `lib/common.sh` (`_ta_lane_sock`, `_ta_find_sock`, `_ta_all_socks`,
-  `_ta_reap_lane_sock`). Test: `tests/test-lane-sockets.sh` (38 assertions).
+  `_ta_reap_lane_sock`). Test: `tests/test-lane-sockets.sh` (46 assertions).
 
 Prompt conventions (same rule as fleet): thin prompt, fat file. Keep the
 in-pane prompt short; put the task body in a file the prompt names. Tell

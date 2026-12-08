@@ -736,6 +736,13 @@ cmd_kill() {
   _ta_use_lane "$name" && tmux -L "$TA_SOCK" kill-session -t "$name" 2>/dev/null \
     || _ta_die 65 "kill: no session '$name' on ${TA_WHERE:-socket $TA_SOCK}"
   _ta_reap_lane_sock "$TA_SOCK" "$name"
+  # On a shared socket (legacy tmux-agents or a forced one) tmux exits when its
+  # last session closes (exit-empty). Say so: on 2026-12-08 a routine kill of
+  # the last two legacy lanes stopped the shared server without a word.
+  if [ "$TA_SOCK" != "$(_ta_lane_sock "$name")" ] && ! tmux -L "$TA_SOCK" ls >/dev/null 2>&1; then
+    echo "killed $name; it was the last session on shared socket $TA_SOCK, so that tmux server has stopped (no other lanes were on it)"
+    return 0
+  fi
   echo "killed $name"
 }
 
@@ -843,6 +850,9 @@ main() {
 
   local cmd="${argv[0]}"
   shift_argv=("${argv[@]:1}")
+  if [ "$cmd" = spawn ] && [ "$TA_FORCED" = 1 ] && [ "$TA_SOCK" = "$TA_LEGACY_SOCK" ]; then
+    echo "note: socket $TA_LEGACY_SOCK is the old shared server; every lane on it stops if that server stops. To give this lane its own server, leave out --socket (and unset TMUX_AGENTS_SOCKET)." >&2
+  fi
   case "$cmd" in
     spawn)   cmd_spawn ${shift_argv[@]+"${shift_argv[@]}"} ;;
     send)    cmd_send ${shift_argv[@]+"${shift_argv[@]}"} ;;
