@@ -144,7 +144,16 @@ cmd_uninstall() {
             mv "$local_hook" "$hook"
         fi
     fi
-    rm -rf "$hooks_dir/cfn-proof"
+    # Remove only the files install put there (no recursive delete on a server path).
+    local d="$hooks_dir/cfn-proof"
+    if [ -d "$d" ]; then
+        rm -f "$d/cfn-proof-receive.py" "$d/proof_format.py"
+        if [ -d "$d/__pycache__" ]; then
+            rm -f "$d/__pycache__"/*.pyc
+            rmdir "$d/__pycache__" 2>/dev/null || true
+        fi
+        rmdir "$d" 2>/dev/null || echo "cfn-proof-lock: left $d (holds files install did not create)" >&2
+    fi
     echo "uninstalled"
 }
 

@@ -177,7 +177,7 @@ test_d2_stage_rules() {
     eq building "$(stage_of ZZ-B)" "D2 FAIL on an equal-patch sha moves to building"
 
     log_step "D2 WHEN a source maps to landed"
-    rm -rf "$T/trials"
+    cfn_safe_rm_tmp "$T/trials"
     mkdir -p "$T/land"; printf 'lane\ttask\n1\tZZ-A\n' > "$T/land/l.tsv"
     policy '[{"name":"bad","kind":"tsv","path":"'"$T"'/land/l.tsv","id":{"column":"task"},"set":{"stage":"landed"},"stage_since":"mtime"}]'
     at 6000; ct discover --apply
@@ -338,7 +338,7 @@ test_d6_dead_source_filter_json() {
     has "$OUT" "missing=[nosuch]" "D6 unknown source named"
 
     log_step "D6 WHEN the review glob reads zero rows"
-    rm -rf "$T/trials"
+    cfn_safe_rm_tmp "$T/trials"
     ct discover
     eq 2 "$RC" "D6 dead source exits 2 (dry)"
     has "$OUT" "DEAD source=reviews rows=0 previous=1" "D6 dead line"
@@ -354,7 +354,7 @@ test_d6_dead_source_filter_json() {
     review zz-d REVIEW_ZZ-D_OPUS.md "PASS $SHA_A" 100
     ct discover --apply
     eq 0 "$RC" "D6 source back: exit 0"
-    rm -rf "$T/trials"
+    cfn_safe_rm_tmp "$T/trials"
     ct discover --apply
     eq 2 "$RC" "D6 a new drop to zero fires again"
 
@@ -377,7 +377,7 @@ test_d7_reconcile_hook_and_example() {
     ct reconcile --act
     eq building "$(stage_of ZZ-R)" "D7 reconcile --act runs discover --apply first"
     has "$OUT" "DISCOVER sources=1" "D7 reconcile prints the discover summary"
-    rm -rf "$T/trials"
+    cfn_safe_rm_tmp "$T/trials"
     ct reconcile --act
     eq 1 "$RC" "D7 a dead source makes reconcile exit 1, never 2"
     has "$OUT" "PROBE-FAIL discover:reviews dead" "D7 dead source reported as a probe failure"
@@ -472,7 +472,7 @@ test_d11_latest_per_id_and_conflict_collision() {
     eq "" "$(stage_of ZZ-CASE)" "D11 no task created on case-different verdict conflict"
 
     log_step "D11 GIVEN verdict conflict on task id plus an alias row for the same task in one source"
-    rm -rf "$T/trials"
+    cfn_safe_rm_tmp "$T/trials"
     ct add ZZ-ALIAS-HOST --title host --stage building --alias zz-alias-alt
     review zz-h REVIEW_ZZ-ALIAS-HOST_OPUS.md "PASS $SHA_A" 100
     review zz-h REVIEW_ZZ-ALIAS-HOST_SONNET.md "FAIL $SHA_A" 200
@@ -502,7 +502,7 @@ test_d12_short_full_sha_and_ancestor() {
     eq passed "$(stage_of ZZ-S1)" "D12 short vs full sha of same commit never regresses"
     eq 1 "$(sql "SELECT count(*) FROM held_imports WHERE import_id='ZZ-S1' AND reason='stage conflict'")" "D12 short vs full sha held as stage conflict"
 
-    rm -rf "$T/trials"
+    cfn_safe_rm_tmp "$T/trials"
     ct add ZZ-S2 --title s2 --stage passed --sha "$a"
     review zz-s2 REVIEW_ZZ-S2_OPUS.md "FAIL $a7" 150
     at 1500; ct discover --apply
@@ -511,7 +511,7 @@ test_d12_short_full_sha_and_ancestor() {
     eq 1 "$(sql "SELECT count(*) FROM held_imports WHERE import_id='ZZ-S2' AND reason='stage conflict'")" "D12 full vs short sha held as stage conflict"
 
     log_step "D12 WHEN a reworked task sees a stale PASS using the full sha of its prior short sha"
-    rm -rf "$T/trials"
+    cfn_safe_rm_tmp "$T/trials"
     ct add ZZ-S3 --title s3 --stage passed --sha "$a7"
     review zz-s3 REVIEW_ZZ-S3_OPUS.md "FAIL $d" 200
     at 2000; ct discover --apply
@@ -523,7 +523,7 @@ test_d12_short_full_sha_and_ancestor() {
     eq "$d" "$(ref_of ZZ-S3 sha)" "D12 current sha d preserved"
 
     log_step "D12 WHEN fake sha differs only in hex case"
-    rm -rf "$T/trials"
+    cfn_safe_rm_tmp "$T/trials"
     ct add ZZ-S4 --title s4 --stage passed --sha "${SHA_A^^}"
     review zz-s4 REVIEW_ZZ-S4_OPUS.md "FAIL $SHA_A" 350
     at 3000; ct discover --apply
@@ -532,7 +532,7 @@ test_d12_short_full_sha_and_ancestor() {
     eq 1 "$(sql "SELECT count(*) FROM held_imports WHERE import_id='ZZ-S4' AND reason='stage conflict'")" "D12 held as stage conflict"
 
     log_step "D12 WHEN FAIL names a strictly older ancestor with an equal patch (not in ref_history)"
-    rm -rf "$T/trials"
+    cfn_safe_rm_tmp "$T/trials"
     git -C "$T/work" checkout -q -b zz-anc main
     printf 'line1\n' > "$T/work/anc.txt"; git -C "$T/work" add anc.txt && git -C "$T/work" commit -qm "add anc"
     local anc_old anc_new

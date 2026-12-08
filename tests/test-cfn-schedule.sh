@@ -439,7 +439,7 @@ TSV
     export CFN_SCHEDULE_FILES="$T/i5.tsv"
     cs install --apply
     eq 3 "$RC" "I5 override .d/ folder gives exit 3"
-    rm -rf "$T/units/clean-a.service.d" "$T/units/foreign-t.timer"
+    cfn_safe_rm_tmp "$T/units/clean-a.service.d" "$T/units/foreign-t.timer"
 
     # Removed row: disable --now and delete ONLY files with managed header
     # Place a foreign file that should NOT be touched

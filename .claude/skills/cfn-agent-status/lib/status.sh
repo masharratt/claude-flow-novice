@@ -146,7 +146,7 @@ as_lock() {
   local l="$AS_DIR/.lock-$1" i=0
   while ! mkdir "$l" 2>/dev/null; do
     i=$((i + 1))
-    if [ "$i" -ge 40 ]; then rm -rf "$l" 2>/dev/null; mkdir "$l" 2>/dev/null; break; fi
+    if [ "$i" -ge 40 ]; then rmdir "$l" 2>/dev/null; mkdir "$l" 2>/dev/null; break; fi
     sleep 0.05
   done
   AS_LOCKED="$l"

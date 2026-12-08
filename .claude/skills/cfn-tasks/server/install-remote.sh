@@ -31,8 +31,10 @@ for f in "$FORMAT_SRC" "$RECEIVE_SRC" "$LOCK_SRC"; do
     fi
 done
 
-STAGE="$(mktemp -d "${TMPDIR:-/tmp}/cfn-proof-stage-XXXXXX")"
-trap 'rm -rf "$STAGE"' EXIT
+# shellcheck source=/dev/null
+source "$SCRIPT_DIR/../../../cfn-scripts/lib/safe-rm.sh"
+STAGE="$(mktemp -d "${TMPDIR:-/tmp}/cfn-proof-stage-XXXXXX")" || exit 3
+trap 'cfn_safe_rm_tmp "$STAGE"' EXIT
 
 cp "$RECEIVE_SRC" "$LOCK_SRC" "$FORMAT_SRC" "$STAGE/"
 chmod +x "$STAGE/cfn-proof-receive.py" "$STAGE/cfn-proof-lock.sh"
