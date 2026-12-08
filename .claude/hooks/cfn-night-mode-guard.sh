@@ -43,8 +43,10 @@ log_event(){ # log_event <tool> <title>
 # Bash: git push allowlist (night mode only; flag-off already exited above).
 # A push passes only when it is a plain push of a "remote branch" pair listed in
 # <project>/.claude/night-mode-push-allow (project = git toplevel of the push's
-# effective cwd: hook cwd, then any "cd X" and "git -C X"). Every other push form
-# is blocked. Fast-forward-only needs no check here: git and the remote reject a
+# effective cwd: hook cwd, then any "cd X" and "git -C X"). The branch column
+# may be a shell glob (e.g. "vps_personal fleet/*"); main and master match only
+# a literal entry, never a glob. Every other push form is blocked.
+# Fast-forward-only needs no check here: git and the remote reject a
 # non-fast-forward push unless it is forced, so blocking the force forms
 # (-f, --force*, +refspec) plus delete/mirror/all/tags/other-branch refspecs is
 # enough to make every allowed push a fast-forward.
@@ -76,7 +78,15 @@ push_listed(){ # push_listed <allow-file> <remote> <branch> -> 0 when the pair i
         line=${line%%#*}
         a=""; b=""; rest=""
         read -r a b rest <<<"$line"
-        [ -n "$a" ] && [ -z "$rest" ] && [ "$a" = "$2" ] && [ "$b" = "$3" ] && return 0
+        { [ -n "$a" ] && [ -n "$b" ] && [ -z "$rest" ] && [ "$a" = "$2" ]; } || continue
+        [ "$b" = "$3" ] && return 0
+        case "$3" in
+            main|master) continue ;;
+        esac
+        # shellcheck disable=SC2254 # branch column may be a shell glob (user ruling 2026-12-02)
+        case "$3" in
+            $b) return 0 ;;
+        esac
     done < "$f"
     return 1
 }
