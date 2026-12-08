@@ -444,6 +444,14 @@ run deny  "protected: a parent of a protected folder" "rm -rf $T/z/keep"
 run deny  "deny_exact: Windows Users folder"       "rm -rf $T/z/win/People"
 run deny  "deny_exact: one Windows user"           "rm -rf $T/z/win/People/u"
 
+# --- the shipped zones file: the permanent art library under the /mnt/wsl/build allow
+# zone must stay protected (2026-12-07: cfn-folders scans /mnt/wsl/build; a deletable
+# label there would have passed the guard). The control proves the zone still allows.
+LIVE_ZONES="$STAGE/.claude/cfn-config/careful-zones.json"
+ZONES="$LIVE_ZONES" run deny  "live zones: art-permanent subfolder"   "rm -rf /mnt/wsl/build/art-permanent/prepared"
+ZONES="$LIVE_ZONES" run deny  "live zones: art-permanent itself"      "rm -rf /mnt/wsl/build/art-permanent"
+ZONES="$LIVE_ZONES" run allow "live zones: other build output allowed" "rm -rf /mnt/wsl/build/cfn-zz-test-scratch"
+
 # --- workers keep their old behaviour: deny, never trash or prompt -----------------------
 runf deny "worker: unsaved file is denied, not trashed" "$REPO" 1 "rm analysis/squads-p9/metrics-validateA-strike-A.json"
 guided "worker: trash-class guidance"

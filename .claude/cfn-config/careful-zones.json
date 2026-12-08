@@ -13,7 +13,8 @@
     "/mnt/c/Users"
   ],
   "protected": [
-    "~/MDTWII-art"
+    "~/MDTWII-art",
+    "/mnt/wsl/build/art-permanent"
   ],
   "deny_exact": [
     "/mnt/c/Users",
