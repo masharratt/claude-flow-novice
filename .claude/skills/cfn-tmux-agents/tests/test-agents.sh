@@ -710,6 +710,7 @@ for eng in glm glm-open; do
   [ "$m" = "missing=[]" ] && ok "fenced $eng: Edit deny rules kept" || bad "fenced $eng: permissions.deny $m"
   case "$OUT" in *"zai-fence.sh claude "*"--settings '"*) ok "fenced $eng: --settings rides inside the fence on the claude argv" ;; *) bad "fenced $eng: --settings not on the fenced claude argv: ${OUT:0:400}" ;; esac
   case "$OUT" in *TMUX_AGENTS_OUTBOX*) bad "fenced $eng: got a host /tmp outbox the fence cannot see" ;; *) ok "fenced $eng: no outbox" ;; esac
+  case "$OUT" in *"CFN_REPEAT_FIX_INBOX=$REPO/.claude-tmp/repeat-fix"*) ok "fenced $eng: sets CFN_REPEAT_FIX_INBOX inside repo .claude-tmp" ;; *) bad "fenced $eng: missing CFN_REPEAT_FIX_INBOX=$REPO/.claude-tmp/repeat-fix: ${OUT:0:400}" ;; esac
 done
 # codex keeps its own sandbox flags and gets no Claude settings
 OUT=$(PATH="$TD/sbx-ok:$PATH" "$EXE" spawn s-cx --socket "$SOCK" --engine codex --cwd "$PROJ_ROOT" --dry-run 2>&1) || true

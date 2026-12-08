@@ -88,6 +88,16 @@ rules; spawn skips the host bwrap/socat probe for it; it has no outbox
 (the fence gives it a private `/tmp`), so its brief should have it write
 reports inside the repo.
 
+**Repeat-fix guard disarm in a lane:** `cfn-repeat-fix-guard.sh --root-cause`
+works inside a sandboxed lane even though the guard's state root is read-only.
+When the CLI cannot write the state dir, it queues a validated note under
+`$TMUX_AGENTS_OUTBOX/repeat-fix/<scope>.note` (mode 0600), and the unsandboxed
+hook validates and applies it on that Bash call's `PostToolUse` result (only
+when filename scope and note scope both match the hook's own session scope).
+Fenced `glm`/`glm-open` lanes have no outbox, so spawn sets
+`CFN_REPEAT_FIX_INBOX=<repo>/.claude-tmp/repeat-fix` (gitignored) through the
+lane env.
+
 Limit: setting arrays merge across Claude Code's settings layers, so a
 `sandbox.excludedCommands` entry in the user or project settings still runs
 outside the sandbox in a worker. Keep that list free of commands a worker

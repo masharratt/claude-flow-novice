@@ -396,3 +396,6 @@ planning/**/handoffs/
 # Local skill-manager trash and per-session Claude state inside skills
 .claude/skills/.trash/
 .claude/skills/*/.claude/
+
+# Per-repo scratch (including repeat-fix inbox for fenced glm lanes)
+.claude-tmp/
