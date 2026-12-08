@@ -10,7 +10,7 @@ import subprocess
 import landprobe
 from landprobe import ProbeFailure
 
-BUILTIN = {landprobe.NAME: landprobe.run}
+BUILTIN = {landprobe.NAME: landprobe.run, landprobe.PROOF_NAME: landprobe.run_proof}
 PROBE_TIMEOUT_S = 120
 
 

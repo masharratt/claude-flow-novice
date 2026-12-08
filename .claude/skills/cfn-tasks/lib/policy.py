@@ -7,10 +7,10 @@ the target is loaded first and this file's other keys are overlaid on it (chains
 import json
 import os
 
-from landprobe import NAME as LAND_PROBE
+from landprobe import NAME as LAND_PROBE, PROOF_NAME as LAND_PROOF_PROBE
 from ledger import STAGES, LedgerError, git, main_root
 
-BUILTIN_PROBES = (LAND_PROBE,)
+BUILTIN_PROBES = (LAND_PROBE, LAND_PROOF_PROBE)
 
 TEMPLATE = os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "templates", "policy.json")
 STAGE_KEYS = {"sla_minutes", "sla_start", "sla_verdict", "owner_role", "fallback_role", "probe", "action",

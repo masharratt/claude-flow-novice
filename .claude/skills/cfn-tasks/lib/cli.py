@@ -15,6 +15,7 @@ import importer
 import ops
 import planning
 import probes
+import proof
 import queries
 import reconcile as rec
 from cliargs import build_parser
@@ -251,6 +252,8 @@ def run(argv):
     if args.cmd == "where":
         print(json.dumps({"ledger": path, "ledger_rule": rule, **policy["_source"], "repo": repo}, indent=2))
         return 0
+    if args.cmd == "proof":
+        return proof.run_cli(args, repo, policy, now)
     if args.cmd == "reconcile":
         return cmd_reconcile(args, repo, policy, path, now, rule)
     if args.cmd == "discover":
