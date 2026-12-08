@@ -25,3 +25,5 @@ openwa-boot-start	desktop	service	-	{home}/.local/bin/openwa-boot-start.sh	micha
 work-restore	desktop	service	-	{home}/.local/bin/work restore	michael/me	-	exempt:boot-time one-shot	managed=0
 # --- external off-machine jobs ---
 nsc-tmo	fly	external	-	fly app nsc-tmo-cron	michael/me	-	none:runs on Fly, logs via fly logs	-
+cfn-agent-status-check	desktop	cron	*/5 * * * *	bash $HOME/.claude/skills/cfn-agent-status/cli/cfn-agent-status check >/dev/null 2>&1  # cfn-agent-status stuck sweep	michael/s/cfn-fixer	-	none:no heartbeat file yet	managed=0;key=cfn-agent-status
+cfn-folders-clean	desktop	timer	OnCalendar=*-*-* 04:30:00;Persistent=true	{home}/.claude/skills/cfn-folders/cli/cfn-folders clean --act --json	michael/s/cfn-fixer	26h	file:{home}/.local/state/cfn-folders/heartbeat	unit=cfn-folders-clean

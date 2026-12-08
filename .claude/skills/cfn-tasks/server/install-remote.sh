@@ -40,5 +40,6 @@ cp "$RECEIVE_SRC" "$LOCK_SRC" "$FORMAT_SRC" "$STAGE/"
 chmod +x "$STAGE/cfn-proof-receive.py" "$STAGE/cfn-proof-lock.sh"
 
 tar -cf - -C "$STAGE" . | ssh -- "$ALIAS" 'mkdir -p ~/.cfn-proof-lock && tar -xf - -C ~/.cfn-proof-lock'
-# shellcheck disable=SC2016
-ssh -- "$ALIAS" 'bash ~/.cfn-proof-lock/cfn-proof-lock.sh install "$1"' _ "$BARE_PATH"
+# ssh joins its arguments into one string for the remote shell, so the path is
+# quoted here; a "$1" positional would arrive empty (bug 2026-12-08, test R13).
+ssh -- "$ALIAS" "bash ~/.cfn-proof-lock/cfn-proof-lock.sh install $(printf '%q' "$BARE_PATH")"

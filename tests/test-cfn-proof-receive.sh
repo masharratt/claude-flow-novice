@@ -413,6 +413,41 @@ EOF
     eq 2 "$RC" "R12 install-remote.sh with missing args exits 2"
 }
 
+# R13: install-remote over ssh. Real ssh joins every remote argument into ONE
+# command string for the remote shell, so a "$1"-style positional is empty there
+# (bug 2026-12-08: the live install printed the usage text and installed nothing).
+test_r13_install_remote_through_ssh_semantics() {
+    local fake_home="$T/remote-home" bin="$T/fake-ssh-bin"
+    mkdir -p "$fake_home/git" "$bin"
+    git init -q --bare "$fake_home/git/MDTWII.git"
+    git init -q --bare "$fake_home/git/with space.git"
+    cat > "$bin/ssh" <<'EOF'
+#!/usr/bin/env bash
+# Fake OpenSSH: drop options, take the host, join the rest with spaces and run
+# it in a login-like shell whose HOME is the fake remote home.
+while [ $# -gt 0 ]; do
+    case "$1" in
+        --) shift; break ;;
+        -o|-p|-i|-l) shift 2 ;;
+        -*) shift ;;
+        *) break ;;
+    esac
+done
+shift # host
+cmd="$*"
+cd "$FAKE_REMOTE_HOME" && HOME="$FAKE_REMOTE_HOME" exec bash -c "$cmd"
+EOF
+    chmod +x "$bin/ssh"
+    OUT=$(FAKE_REMOTE_HOME="$fake_home" PATH="$bin:$PATH" bash "$INSTALL_REMOTE" fakehost git/MDTWII.git 2>&1) && RC=0 || RC=$?
+    eq 0 "$RC" "R13 install-remote exits 0 through ssh arg joining ($OUT)"
+    has "$OUT" "installed mode=warn" "R13 remote install reports warn mode"
+    eq warn "$(git -C "$fake_home/git/MDTWII.git" config --get cfn-proof.mode)" "R13 remote bare repo is in warn mode"
+    [ -f "$fake_home/git/MDTWII.git/hooks/pre-receive" ] && R=yes || R=no
+    eq yes "$R" "R13 remote pre-receive hook written"
+    OUT=$(FAKE_REMOTE_HOME="$fake_home" PATH="$bin:$PATH" bash "$INSTALL_REMOTE" fakehost "git/with space.git" 2>&1) && RC=0 || RC=$?
+    eq 0 "$RC" "R13 a bare path with a space survives the remote shell ($OUT)"
+}
+
 test_r1_install_idempotent_and_chaining
 test_r2_enforce_without_proof
 test_r3_proof_first_then_main
@@ -425,4 +460,5 @@ test_r9_unprotected_branch_accepted
 test_r10_allow_paths
 test_r11_uninstall_restores_chained_hook
 test_r12_never_runs_files_from_pushed_tree
+test_r13_install_remote_through_ssh_semantics
 print_test_summary
