@@ -2,6 +2,10 @@ module.exports = {
   preset: 'ts-jest',
   testEnvironment: 'node',
   testMatch: ['**/*.test.ts', '**/*.test.cjs'],
+  // Worktrees under .claude/worktrees are full repo copies: without this, a local
+  // run collects every copy's tests and the pre-push unit gate runs out of memory.
+  testPathIgnorePatterns: ['/node_modules/', '/\\.claude/worktrees/'],
+  modulePathIgnorePatterns: ['/\\.claude/worktrees/'],
   transform: {
     '^.+\\.tsx?$': ['ts-jest', {
       tsconfig: {
