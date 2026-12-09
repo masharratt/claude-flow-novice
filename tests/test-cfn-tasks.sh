@@ -753,7 +753,7 @@ test_b1_planning() {
     eq 1 "$RC" "G1 non-integer estimate refused"
     ct set ZZ-P1 plan_end=2025-12-01
     eq 1 "$RC" "G1 plan_end before plan_start refused"
-    eq 2 "$(sql "PRAGMA user_version")" "G1 new ledger is schema version 2"
+    eq 3 "$(sql "PRAGMA user_version")" "G1 new ledger is schema version 3"
 
     log_step "G1 WHEN a v0 ledger is written by this version"
     make_v0_ledger "$T/v0.db"
@@ -761,7 +761,7 @@ test_b1_planning() {
     eq 0 "$RC" "G1 set on a v0 ledger migrates and writes"
     OUT=$(CFN_TASKS_DB="$T/v0.db" "$CLI" list 2>&1) && RC=0 || RC=$?
     eq 0 "$RC" "G1 a second open of the migrated ledger is a no-op"
-    eq "2|5|[\"ZZ-OLDDEP\"]" "$(CFN_TASKS_DB="$T/v0.db" sql "SELECT (SELECT user_version FROM pragma_user_version), estimate, blocked_by FROM tasks WHERE id='ZZ-OLD'")" "G1 migration: version 2, columns added, blocked deps copied to blocked_by"
+    eq "3|5|[\"ZZ-OLDDEP\"]" "$(CFN_TASKS_DB="$T/v0.db" sql "SELECT (SELECT user_version FROM pragma_user_version), estimate, blocked_by FROM tasks WHERE id='ZZ-OLD'")" "G1 migration: version 3, columns added, blocked deps copied to blocked_by"
 
     log_step "G3 actor: --actor, CFN_TASKS_ACTOR, mailbox whoami, else cli"
     ct note ZZ-P1 "flagged" --actor lane-7
@@ -1184,11 +1184,250 @@ test_b1_review_fixes() {
     eq "$before_a" "$(CFN_TASKS_DB="$T/v0r.db" sql "SELECT count(*) FROM alerts")" "FIX-W8 alert count unchanged"
     eq '["ZZ-V2", "ZZ-V3"]|["ZZ-V3"]' "$(CFN_TASKS_DB="$T/v0r.db" sql "SELECT group_concat(blocked_by,'|') FROM (SELECT blocked_by FROM tasks WHERE stage='blocked' ORDER BY id)")" "FIX-W8 blocked tasks keep their blockers"
     eq '[]|["ZZ-V3"]' "$(CFN_TASKS_DB="$T/v0r.db" sql "SELECT blocked_by || '|' || deps FROM tasks WHERE id='ZZ-V2'")" "FIX-W8 unblocked task: deps kept, no blockers"
-    eq 2 "$(CFN_TASKS_DB="$T/v0r.db" sql "PRAGMA user_version")" "FIX-W8 schema at v2"
+    eq 3 "$(CFN_TASKS_DB="$T/v0r.db" sql "PRAGMA user_version")" "FIX-W8 schema at v3"
     OUT=$(CFN_TASKS_DB="$T/v0r.db" "$CLI" query v_waiting_on --tsv 2>&1) || true
     has "$OUT" "ZZ-V1	ZZ-V2" "FIX-W8 rebuilt v_waiting_on reads blocked_by"
 }
 
+# ---------------------------------------------------------------- plan-as-queue A: pass:<task> blockers
+# proof_files: gate/tests JSON a proof gate record needs.
+proof_files() {
+    printf '{"command":"suite.sh","passed":3,"failed":0,"skipped":0,"log":"g.log","log_sha256":"abc"}\n' > "$T/tests-pass.json"
+    printf '{"result":"pass","run_id":"r-1","tools_sha":"5e77f0cd70000000000000000000000000000000"}\n' > "$T/gate-pass.json"
+}
+prove() {  # prove <sha> <review|gate> <PASS|FAIL>
+    if [ "$2" = gate ]; then
+        ct proof add "$1" --kind gate --verdict "$3" --by suite.sh@test --tests-json "$T/tests-pass.json" --gate-json "$T/gate-pass.json"
+    else
+        ct proof add "$1" --kind review --verdict "$3" --by review:test
+    fi
+}
+
+test_pq_pass_blocker() {
+    log_step "PQ-A GIVEN a task blocked on pass:<task> and the task's attrs.candidate"
+    fresh_env pqpass
+    write_policy '{"main_ref":{"remote":""}}'
+    proof_files
+    at 0
+    ct add ZZ-P1 --title builder --stage building
+    ct add ZZ-P2 --title next --stage building
+    ct block ZZ-P2 --by pass:ZZ-P1 --reason "waits for P1 pass" --until $((T0 + 5 * DAY))
+    eq 0 "$RC" "PQ-A block --by pass:<task> accepted"
+    eq '["pass:ZZ-P1"]' "$(sql "SELECT blocked_by FROM tasks WHERE id='ZZ-P2'")" "PQ-A pass blocker stored"
+    ct add ZZ-P3 --title orphan --stage building
+    ct block ZZ-P3 --by pass:ZZ-NOPE --reason r --until $((T0 + 5 * DAY))
+    eq 0 "$RC" "PQ-A pass blocker on an unknown task is accepted at block time"
+    at $MIN; ct reconcile --act
+    eq blocked "$(stage_of ZZ-P2)" "PQ-A no candidate: not met"
+    eq blocked "$(stage_of ZZ-P3)" "PQ-A unknown task: not met"
+    hasnt "$OUT" "dep-landed" "PQ-A a pass blocker is not read as a task id for dep-landed"
+
+    ct block ZZ-P3 --by pass: --reason r
+    eq 1 "$RC" "PQ-A a bare pass: blocker is refused"
+    has "$OUT" "missing=[name after pass:]" "PQ-A refusal names the empty pass: blocker"
+
+    log_step "PQ-A set --attr candidate=<sha>"
+    local sha sha2
+    sha=$(branch_commit fleet/zz-p1 p1.txt)
+    ct set ZZ-P1 --attr candidate=main
+    eq 1 "$RC" "PQ-A a non-hex candidate is refused"
+    has "$OUT" "attrs.candidate" "PQ-A refusal names attrs.candidate"
+    ct set ZZ-P1 --attr "candidate=$sha"
+    eq 0 "$RC" "PQ-A set --attr exits 0"
+    eq "$sha" "$(sql "SELECT json_extract(attrs, '$.candidate') FROM tasks WHERE id='ZZ-P1'")" "PQ-A --attr writes attrs.candidate"
+    at $((2 * MIN)); ct reconcile --act
+    eq blocked "$(stage_of ZZ-P2)" "PQ-A candidate without proof: not met"
+    prove "$sha" review PASS
+    at $((3 * MIN)); ct reconcile --act
+    eq blocked "$(stage_of ZZ-P2)" "PQ-A review PASS without a gate PASS: not met"
+    prove "$sha" gate PASS
+    at $((4 * MIN)); ct reconcile
+    has "$OUT" "UNBLOCK ZZ-P2" "PQ-A dry run reports the pass unblock"
+    has "$OUT" "pass:ZZ-P1" "PQ-A unblock line names the pass blocker"
+    eq blocked "$(stage_of ZZ-P2)" "PQ-A dry run writes nothing"
+    at $((5 * MIN)); ct reconcile --act
+    eq building "$(stage_of ZZ-P2)" "PQ-A review PASS + gate PASS on the candidate unblocks"
+    has "$(sql "SELECT evidence FROM events WHERE task_id='ZZ-P2' AND from_stage='blocked'")" "$sha" "PQ-A unblock evidence carries the candidate sha"
+
+    log_step "PQ-A only the newest candidate counts"
+    ct add ZZ-P4 --title next2 --stage building
+    ct block ZZ-P4 --by pass:ZZ-P1 --reason r --until $((T0 + 5 * DAY))
+    sha2=$(branch_commit fleet/zz-p1b p1b.txt)
+    ct set ZZ-P1 --attr "candidate=$sha2"
+    at $((6 * MIN)); ct reconcile --act
+    eq blocked "$(stage_of ZZ-P4)" "PQ-A an older proved candidate does not count"
+    prove "$sha2" gate PASS
+    prove "$sha2" review FAIL
+    at $((7 * MIN)); ct reconcile --act
+    eq blocked "$(stage_of ZZ-P4)" "PQ-A review FAIL on the newest candidate: not met"
+    ct proof add "$sha2" --kind review --verdict PASS --by review:test
+    at $((8 * MIN)); ct reconcile --act
+    eq building "$(stage_of ZZ-P4)" "PQ-A newest candidate proved: met"
+}
+
+# ---------------------------------------------------------------- plan-as-queue B: on_ready hook
+hook_count() { if [ -f "$T/hook.log" ]; then wc -l < "$T/hook.log" | tr -d ' '; else echo 0; fi; }
+hook_field() { python3 -c 'import json,sys; d=json.load(open(sys.argv[1])); print(json.dumps(eval("d"+sys.argv[2])) if sys.argv[2] else "")' "$T/hook-in.$1.json" "$2" 2>&1 || true; }
+
+test_pq_on_ready() {
+    log_step "PQ-B GIVEN an on_ready hook in policy"
+    fresh_env pqready
+    export HOOK_DIR="$T"
+    cat > "$T/hook.sh" <<'SH'
+#!/usr/bin/env bash
+in=$(cat)
+n=$(( $(cat "$HOOK_DIR/hook.count" 2>/dev/null || echo 0) + 1 ))
+echo "$n" > "$HOOK_DIR/hook.count"
+printf '%s\n' "$in" > "$HOOK_DIR/hook-in.$n.json"
+python3 -c 'import json,sys; print(json.load(sys.stdin)["id"])' <<<"$in" >> "$HOOK_DIR/hook.log"
+if [ -f "$HOOK_DIR/hook-sleep" ]; then sleep "$(cat "$HOOK_DIR/hook-sleep")"; fi
+exit "$(cat "$HOOK_DIR/hook-exit" 2>/dev/null || echo 0)"
+SH
+    chmod +x "$T/hook.sh"
+
+    log_step "PQ-B policy validation names bad keys"
+    write_policy '{"main_ref":{"remote":""},"on_ready":5}'
+    ct reconcile
+    eq 2 "$RC" "PQ-B on_ready must be a command string"
+    has "$OUT" "unexpected=[on_ready]" "PQ-B refusal names on_ready"
+    write_policy '{"main_ref":{"remote":""},"on_ready":"'"$T/hook.sh"'","on_ready_paused":"yes"}'
+    ct reconcile
+    eq 2 "$RC" "PQ-B on_ready_paused must be a bool"
+    has "$OUT" "on_ready_paused" "PQ-B refusal names on_ready_paused"
+    write_policy '{"main_ref":{"remote":""},"on_ready":"'"$T/hook.sh"'","on_ready_timeout_s":0}'
+    ct reconcile
+    eq 2 "$RC" "PQ-B on_ready_timeout_s must be a positive int"
+    has "$OUT" "on_ready_timeout_s" "PQ-B refusal names on_ready_timeout_s"
+
+    write_policy '{"main_ref":{"remote":""},"on_ready":"'"$T/hook.sh"'","stages":{"blocked":{"owner_role":"master"}}}'
+    at 0
+    ct cond add gate
+    echo '[{"id":"ZZ-R1","title":"r1","group":"S1","attrs":{"engine":"glm","brief":"b1.md"}},
+           {"id":"ZZ-R2","title":"r2","stage":"blocked","blocked_by":["cond:gate"],"reason":"waits","until":"'$((T0 + 5 * DAY))'"}]' > "$T/steps.json"
+    ct import --json "$T/steps.json" --seed --since-now
+    eq 0 "$RC" "PQ-B step rows imported"
+    at $MIN; ct reconcile
+    has "$OUT" "WOULD-READY ZZ-R1" "PQ-B dry run prints WOULD-READY for the imported planned row"
+    hasnt "$OUT" "WOULD-READY ZZ-R2" "PQ-B a blocked row is not ready"
+    eq 0 "$(hook_count)" "PQ-B dry run never runs the hook"
+
+    log_step "PQ-B act runs the hook once per transition, task JSON on stdin"
+    at $((2 * MIN)); ct reconcile --act
+    has "$OUT" "READY ZZ-R1" "PQ-B act reports the fired hook"
+    eq 1 "$(hook_count)" "PQ-B hook ran once"
+    eq '"ZZ-R1"' "$(hook_field 1 '["id"]')" "PQ-B stdin carries the id"
+    eq '"glm"' "$(hook_field 1 '["attrs"]["engine"]')" "PQ-B stdin carries attrs"
+    eq '"S1"' "$(hook_field 1 '["group"]')" "PQ-B stdin carries the plan group"
+    local seq1; seq1=$(sql "SELECT seq FROM events WHERE task_id='ZZ-R1' AND field='created'")
+    eq "$seq1" "$(hook_field 1 '["event_seq"]')" "PQ-B stdin carries the event seq"
+    at $((3 * MIN)); ct reconcile --act
+    at $((4 * MIN)); ct reconcile --act
+    eq 1 "$(hook_count)" "PQ-B reruns never fire the same seq twice"
+    ct move ZZ-R1 ready
+    at $((5 * MIN)); ct reconcile --act
+    eq 1 "$(hook_count)" "PQ-B planned -> ready is not a new transition"
+
+    log_step "PQ-B an unblock fires the hook with the unblock evidence"
+    ct cond set gate met
+    at $((6 * MIN)); ct reconcile --act
+    eq ready "$(stage_of ZZ-R2)" "PQ-B blocked import row unblocked"
+    eq 2 "$(hook_count)" "PQ-B the unblock fired the hook in the same tick"
+    eq '"ZZ-R2"' "$(hook_field 2 '["id"]')" "PQ-B second fire is the unblocked task"
+    has "$(hook_field 2 '["unblock_evidence"]')" "cond:gate" "PQ-B stdin carries the unblock evidence"
+
+    log_step "PQ-B exit 75 retries next tick without an alert"
+    echo 75 > "$T/hook-exit"
+    ct add ZZ-R3 --title r3
+    at $((7 * MIN)); ct reconcile --act
+    eq 3 "$(hook_count)" "PQ-B exit 75 run recorded"
+    has "$OUT" "READY-RETRY ZZ-R3" "PQ-B exit 75 says retry"
+    hasnt "$OUT" "BREACH ZZ-R3" "PQ-B exit 75 raises no alert"
+    at $((8 * MIN)); ct reconcile --act
+    eq 4 "$(hook_count)" "PQ-B exit 75 retried on the next tick"
+    echo 0 > "$T/hook-exit"
+    at $((9 * MIN)); ct reconcile --act
+    eq 5 "$(hook_count)" "PQ-B retry succeeds"
+    at $((10 * MIN)); ct reconcile --act
+    eq 5 "$(hook_count)" "PQ-B done after exit 0, never again"
+
+    log_step "PQ-B other exits alert through the ladder and back off"
+    echo 3 > "$T/hook-exit"
+    ct add ZZ-R4 --title r4
+    at $((11 * MIN)); ct reconcile --act
+    eq 1 "$RC" "PQ-B a failed hook makes reconcile exit 1"
+    eq 6 "$(hook_count)" "PQ-B failing hook ran"
+    has "$OUT" "BREACH ZZ-R4 kind=on-ready-failed" "PQ-B failure is a ladder breach"
+    has "$OUT" "exit=3" "PQ-B breach names the exit code"
+    local m1; m1=$(mails)
+    at $((12 * MIN)); ct reconcile --act
+    eq 6 "$(hook_count)" "PQ-B no retry before the backoff"
+    eq "$m1" "$(mails)" "PQ-B no repeat mail inside the backoff"
+    at $((11 * MIN + 2 * HOUR)); ct reconcile --act
+    eq 7 "$(hook_count)" "PQ-B retried after l2_after_minutes"
+    echo 0 > "$T/hook-exit"
+    at $((11 * MIN + 7 * HOUR)); ct reconcile --act
+    eq 8 "$(hook_count)" "PQ-B retried again after the doubled backoff"
+    eq 0 "$(sql "SELECT count(*) FROM alerts WHERE task_id='ZZ-R4' AND key LIKE 'on-ready-failed%'")" "PQ-B success clears the alert"
+    has "$(sql "SELECT state FROM on_ready_runs WHERE task_id='ZZ-R4'")" "done" "PQ-B run recorded done"
+
+    log_step "PQ-B a timed-out hook is a failure"
+    write_policy '{"main_ref":{"remote":""},"on_ready":"'"$T/hook.sh"'","on_ready_timeout_s":1}'
+    echo 3 > "$T/hook-sleep"
+    ct add ZZ-R7 --title r7
+    at $((8 * HOUR)); ct reconcile --act
+    has "$OUT" "BREACH ZZ-R7 kind=on-ready-failed" "PQ-B timeout alerts"
+    has "$OUT" "timeout" "PQ-B breach says timeout"
+    rm -f "$T/hook-sleep"
+
+    log_step "PQ-B a background child of the hook does not hold reconcile"
+    printf '#!/usr/bin/env bash\ncat >/dev/null\n( sleep 5 ) &\necho started\nexit 0\n' > "$T/bg.sh"; chmod +x "$T/bg.sh"
+    write_policy '{"main_ref":{"remote":""},"on_ready":"'"$T/bg.sh"'"}'
+    ct add ZZ-R8 --title r8
+    local t_start t_end; t_start=$(date +%s)
+    at $((8 * HOUR + MIN)); ct reconcile --act
+    t_end=$(date +%s)
+    has "$OUT" "READY ZZ-R8 seq=" "PQ-B background hook recorded"
+    eq fast "$([ $((t_end - t_start)) -lt 4 ] && echo fast || echo "slow $((t_end - t_start))s")" "PQ-B reconcile does not wait for the hook's background child"
+
+    log_step "PQ-B a run left running by a crashed tick is a failure, not a re-fire"
+    write_policy '{"main_ref":{"remote":""},"on_ready":"'"$T/hook.sh"'"}'
+    ct add ZZ-R9 --title r9
+    local seq9 c9; seq9=$(sql "SELECT seq FROM events WHERE task_id='ZZ-R9' AND field='created'")
+    python3 -c 'import sqlite3,sys; c=sqlite3.connect(sys.argv[1]); c.execute("INSERT INTO on_ready_runs(seq, task_id, state, attempts, first_at, last_at) VALUES(?, ?, ?, 1, ?, ?)", (int(sys.argv[2]), "ZZ-R9", "running", "2025-12-01T08:00:00Z", "2025-12-01T08:00:00Z")); c.commit()' "$CFN_TASKS_DB" "$seq9"
+    c9=$(grep -c ZZ-R9 "$T/hook.log" || true)
+    at $((8 * HOUR + 2 * MIN)); ct reconcile --act
+    eq "$c9" "$(grep -c ZZ-R9 "$T/hook.log" || true)" "PQ-B interrupted run not re-fired at once"
+    has "$OUT" "BREACH ZZ-R9 kind=on-ready-failed" "PQ-B interrupted run alerts"
+    has "$OUT" "interrupted" "PQ-B breach says interrupted"
+
+    log_step "PQ-B paused or stop file: nothing fires, a line says why"
+    write_policy '{"main_ref":{"remote":""},"on_ready":"'"$T/hook.sh"'","on_ready_paused":true}'
+    ct add ZZ-R5 --title r5
+    local before; before=$(hook_count)
+    at $((9 * HOUR)); ct reconcile --act
+    eq "$before" "$(hook_count)" "PQ-B paused: hook not run"
+    has "$OUT" "ON-READY paused" "PQ-B paused line"
+    has "$OUT" "on_ready_paused" "PQ-B paused line names the key"
+    write_policy '{"main_ref":{"remote":""},"on_ready":"'"$T/hook.sh"'"}'
+    touch "$T/on_ready.stop"
+    at $((10 * HOUR)); ct reconcile --act
+    eq "$before" "$(hook_count)" "PQ-B stop file: hook not run"
+    has "$OUT" "$T/on_ready.stop" "PQ-B stop line names the file"
+    rm -f "$T/on_ready.stop"
+    at $((11 * HOUR)); ct reconcile --act
+    # ZZ-R7 and ZZ-R9 (failed near 8h, backoff 2h) are due again too, so three runs.
+    eq $((before + 3)) "$(hook_count)" "PQ-B resumes after the stop file goes"
+    has "$(cat "$T/hook.log")" "ZZ-R5" "PQ-B the held task fired on resume"
+
+    log_step "PQ-B no on_ready key: no hook lines"
+    write_policy '{"main_ref":{"remote":""}}'
+    ct add ZZ-R6 --title r6
+    at $((12 * HOUR)); ct reconcile
+    hasnt "$OUT" "READY ZZ-R6" "PQ-B feature off without the key"
+}
+
+test_pq_pass_blocker
+test_pq_on_ready
 test_b1_review_fixes
 test_b1_planning
 test_b1_import

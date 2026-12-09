@@ -7,15 +7,19 @@ writers racing on an old ledger serialise on BEGIN IMMEDIATE and the second is a
 """
 from views import VIEWS
 
-SCHEMA_VERSION = 2
+SCHEMA_VERSION = 3
 
-# Tables new in v1, created by migrate() for old ledgers too.
+# Tables new since v0 (v1: ref_history, conditions; v3: on_ready_runs), created by migrate() for old ledgers too.
 NEW_TABLES = """
 CREATE TABLE IF NOT EXISTS ref_history(
   task_id TEXT NOT NULL, key TEXT NOT NULL, value TEXT, at TEXT NOT NULL, actor TEXT);
 CREATE INDEX IF NOT EXISTS ref_history_task ON ref_history(task_id, key);
 CREATE TABLE IF NOT EXISTS conditions(
   name TEXT PRIMARY KEY, probe TEXT, state TEXT NOT NULL DEFAULT 'unknown', checked_at TEXT);
+CREATE TABLE IF NOT EXISTS on_ready_runs(
+  seq INTEGER PRIMARY KEY, task_id TEXT NOT NULL, state TEXT NOT NULL, attempts INTEGER NOT NULL DEFAULT 0,
+  failures INTEGER NOT NULL DEFAULT 0, first_at TEXT NOT NULL, last_at TEXT NOT NULL, next_at TEXT,
+  exit INTEGER, note TEXT);
 """
 
 TABLES = """

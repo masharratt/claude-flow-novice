@@ -1,13 +1,13 @@
 ---
 name: cfn-tasks
-version: 0.4.0
+version: 0.5.0
 tags: [fleet, tasks, ledger, reconciler]
 status: draft
 author: CFN Team
 description: One task ledger and one reconciler for fleets. Tasks close on proof (sha on main, patch-equivalent), never on a message. A dry-by-default reconciler compares the ledger with probe evidence, auto-moves on proof and walks a deduped escalation ladder with grouped mail. Phase A.
 dependencies: [python3, git]
 created: 2026-12-07
-updated: 2026-12-07
+updated: 2026-12-08
 complexity: Medium
 keywords: [task, ledger, landed, reconcile, sla, escalation, fleet]
 triggers: [dropped-task, passed-not-landed, task-ledger]
@@ -46,6 +46,8 @@ CT="$HOME/.claude/skills/cfn-tasks/cli/cfn-tasks"
 "$CT" evidence B5-S2 build=green log=ci-123   # evidence-only event, never moves or closes
 "$CT" cond add assets --probe assets-probe ; "$CT" cond set manual-ok met ; "$CT" cond list
 "$CT" block B5-S2 --by cond:assets,B5-S1 --reason "..." --until <t>   # on a blocked task: replaces blocked_by in place
+"$CT" set B5-S1 --attr candidate=<sha>   # = attrs.candidate=<sha>; what pass:B5-S1 blockers check (newest only)
+"$CT" block B5-S3 --by pass:B5-S1 --reason "needs S1 PASS" --until <t>
 "$CT" park B5-S2 --reason "..." --until <t>   # blocked and parked both need --reason and --until
 "$CT" import --json rows.json --history   # landed/dropped rows, one fetch + one batched land check, verified=0|1
 "$CT" held list ; "$CT" held bind <held-id> <task> ; "$CT" held create <held-id> ; "$CT" held drop <held-id> --reason "..."
@@ -119,14 +121,17 @@ Read-only: `status` and `query` open the ledger with SQLite `mode=ro` and `PRAGM
 - `probe_overrides`: `[{"match": {"group"|"kind": v}, "stage": s, "probe": p}]`, first match wins, for the reconciler and for `move landed`. Built-in probe names still cannot be redefined.
 - Planning fields: group, plan_start, plan_end, estimate (minutes), notes, attrs (JSON object; `attrs.<k>=v` sets one key).
 - Refs: `--ref k=v` on add/move/set; `tasks.refs` is the latest value per key, `ref_history` keeps every value (a task can have many lanes over time). `refs.batch` groups tasks (`list --batch`); probes receive whole task rows (refs, group, attrs).
-- Conditions: `blocked_by` entries may be `cond:<name>` (must exist). Reconcile probes every condition once per tick (input `[{id: "cond:<name>", name, kind: "condition"}]`, output `{"cond:<name>": {"met": true}}`); a condition without a probe is set by hand. A blocked task whose blockers are all met conditions or landed tasks is moved back to the stage it was blocked from (`UNBLOCK` line, event evidence `unblocked_by`).
-- Tables: tasks, events (append-only, triggers enforce), alerts (dedupe + ladder), aliases, held_imports (state held|bound|created|dropped, reason), ref_history, conditions. Schema version in `PRAGMA user_version` (2). Write commands (and `reconcile --act`) migrate an older ledger on open, idempotently and safely from two writers at once; read-only commands (list, show, export, held/cond list, dry reconcile) never migrate and exit 2 with "run any write command ... to upgrade"; status/query read an older ledger as is.
+- Conditions: `blocked_by` entries may be `cond:<name>` (must exist). Reconcile probes every condition once per tick (input `[{id: "cond:<name>", name, kind: "condition"}]`, output `{"cond:<name>": {"met": true}}`); a condition without a probe is set by hand. A blocked task whose blockers are all met conditions, landed tasks or proved pass blockers is moved back to the stage it was blocked from (`UNBLOCK` line, event evidence `unblocked_by`; a task created blocked returns to `ready`).
+- Pass blockers: `pass:<task>` is met when `<task>`'s `attrs.candidate` (7-40 hex, checked on set) has a landing proof PASS: `proof verify` rules (review PASS + gate PASS per policy `proof`), read from the local notes ref (`proof fetch` brings remote notes in). Only the newest candidate counts; set it again after a FAIL. Unknown task or no candidate: not met (accepted at block time, so rows can import in any order). Evidence: `pass <full sha>`.
+- on_ready hook: policy `on_ready: "<command>"`. `reconcile --act` runs it once per task that enters planned or ready from outside them (import or add of an unblocked row, auto-unblock, a manual move; planned <-> ready is not a new entry), in the same tick as the unblock. Stdin: task JSON (`id title group stage owner attrs refs deps plan_start plan_end estimate notes project`, `event_seq`, `entered`, `unblock_evidence`, `attempt`, `ledger`). Deduped on the entry event's seq in `on_ready_runs`, so reruns never fire twice. Exit 0: done (`READY` line, `on_ready` event). Exit 75: `READY-RETRY`, run again next tick, no alert. Other exit, timeout (`on_ready_timeout_s`, 120) or failure to start: `READY-FAIL`, ladder breach `kind=on-ready-failed`, retried after `ladder.l2_after_minutes` doubling per failure (cap 1 day). A run left `running` by a crashed tick counts as a failure (alert, backoff), never an instant re-fire. Output goes to a temp file and the hook runs in its own process group, so a background worker it starts never holds reconcile. Dry: `WOULD-READY` lines only. `on_ready_paused: true` or a file `on_ready.stop` in the ledger directory: nothing fires, one `ON-READY paused|stopped ... due=[...]` line. Enabling it on a ledger that already has planned/ready tasks fires once for each of them (check the dry run first).
+- Tables: tasks, events (append-only, triggers enforce), alerts (dedupe + ladder), aliases, held_imports (state held|bound|created|dropped, reason), ref_history, conditions, on_ready_runs (one row per fired entry seq: state running|done|retry|failed). Schema version in `PRAGMA user_version` (3). Write commands (and `reconcile --act`) migrate an older ledger on open, idempotently and safely from two writers at once; read-only commands (list, show, export, held/cond list, dry reconcile) never migrate and exit 2 with "run any write command ... to upgrade"; status/query read an older ledger as is.
 - refs.sha must be 7-40 hex; it is checked before any git command sees it.
 
 ## Reconcile
 1. Runs each open task's stage probe. Probe failure (non-zero, bad JSON, failed fetch, stale ref) is an alert on `probe:<name>`; the task is skipped. `probe_skip_breach_ticks` (3) skips in a row become a breach on the task.
 2. `passed|landing` + land probe passes -> auto move to landed, event carries the evidence (method ancestor|cherry|patch-id, ref, ref age).
-3. Breaches: deadline/next_check passed, no owner on an SLA stage, blocked without until/blocked_by, blocked on a landed dep, snooze cap hit.
+3. Breaches: deadline/next_check passed, no owner on an SLA stage, blocked without until/blocked_by, blocked on a landed dep, snooze cap hit, on_ready hook failed.
+3a. on_ready hook for tasks that entered planned/ready (see Model), before mail goes out.
 4. Ladder, deduped per task+stage+kind|owner|deadline: L1 mail owner once; L2 mail fallback after `ladder.l2_after_minutes`. Mail is grouped: one per recipient per tick, only when it has an undelivered breach.
 - Mail and dry mail blocks list one group per recipient with the move/snooze hint once per group. With `--act` and mail off, a dry group is printed once and again only when its set changes.
 - `--quiet`: only `BREACH <id> stage= owner= age=<h> over_sla=<h> kind= <blocker>` lines plus the summary. Blocker: `blocked_by=[ids]` for blocked tasks, else `waiting_on=<owner role>`; `reason=...` when set.
@@ -141,4 +146,4 @@ Command protocol: stdin JSON task list, stdout `{task_id: {facts}}`; only `"land
 Watch tasks, L2 reassignment, action executor, handoff, digest, Gantt rendering (only `export --format gantt` rows), tmux/activity probes, rework detection.
 
 ## Tests
-`tests/test-cfn-tasks.sh` (AC1-AC10, batch B1: G1-G13, block/park, Gantt); `tests/test-cfn-tasks-discover.sh` (B2a discover: D1-D13); `tests/test-cfn-proof.sh` (P1-P13); `tests/test-cfn-proof-receive.sh` (R1-R12).
+`tests/test-cfn-tasks.sh` (AC1-AC10, batch B1: G1-G13, block/park, Gantt, plan-as-queue PQ-A pass blockers and PQ-B on_ready); `tests/test-cfn-tasks-discover.sh` (B2a discover: D1-D13); `tests/test-cfn-proof.sh` (P1-P13); `tests/test-cfn-proof-receive.sh` (R1-R12).

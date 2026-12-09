@@ -1,5 +1,5 @@
 {
-  "_doc": "cfn-tasks policy defaults. A project overrides any key in <repo>/.cfn-tasks/policy.json (or CFN_TASKS_POLICY); objects merge key by key. Limits live here as named keys, never as literals in code. \"ledger\": ledger path (~ expanded, relative = from the main worktree root); CFN_TASKS_DB beats it, the XDG state dir is the fallback. \"queries\": name -> one SELECT/WITH statement, run read-only by `cfn-tasks query <name>`. \"extends\": path of a policy to load first (this file overlays it). \"probe_overrides\": [{\"match\": {\"group\"|\"kind\": v}, \"stage\": s, \"probe\": p}], first match wins. \"discover\": source list for `cfn-tasks discover` (kinds file-glob, tsv, json, git-branches; see templates/policy.discover.example.json); \"discover_on_reconcile\": run discover --apply at the start of reconcile --act. \"proof\": landing proof record settings (notes_ref, min_reviews, require_gate, require_for_landed, allow_paths, allow_paths_max_commits, remote). Stage SLAs: sla_minutes per stage, null = no deadline; review also takes sla_start (to start) and sla_verdict (after review_started evidence).",
+  "_doc": "cfn-tasks policy defaults. A project overrides any key in <repo>/.cfn-tasks/policy.json (or CFN_TASKS_POLICY); objects merge key by key. Limits live here as named keys, never as literals in code. \"ledger\": ledger path (~ expanded, relative = from the main worktree root); CFN_TASKS_DB beats it, the XDG state dir is the fallback. \"queries\": name -> one SELECT/WITH statement, run read-only by `cfn-tasks query <name>`. \"extends\": path of a policy to load first (this file overlays it). \"probe_overrides\": [{\"match\": {\"group\"|\"kind\": v}, \"stage\": s, \"probe\": p}], first match wins. \"discover\": source list for `cfn-tasks discover` (kinds file-glob, tsv, json, git-branches; see templates/policy.discover.example.json); \"discover_on_reconcile\": run discover --apply at the start of reconcile --act. \"proof\": landing proof record settings (notes_ref, min_reviews, require_gate, require_for_landed, allow_paths, allow_paths_max_commits, remote). \"on_ready\": command run by reconcile --act once per task that enters planned/ready from outside them (import, add, unblock), task JSON on stdin; exit 0 done, 75 retry next tick, other = alert + backoff; \"on_ready_paused\" or a file on_ready.stop next to the ledger stops it; \"on_ready_timeout_s\": per run. Stage SLAs: sla_minutes per stage, null = no deadline; review also takes sla_start (to start) and sla_verdict (after review_started evidence).",
   "ledger": null,
   "main_ref": {
     "remote": "origin",
@@ -86,6 +86,9 @@
   "discover": [],
   "discover_on_reconcile": false,
   "dead_report_runs": 3,
+  "on_ready": null,
+  "on_ready_paused": false,
+  "on_ready_timeout_s": 120,
   "fetch_timeout_s": 60,
   "proof": {
     "notes_ref": "refs/notes/cfn-proof",

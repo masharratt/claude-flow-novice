@@ -205,7 +205,9 @@ def cmd_write(conn, policy, repo, now, args):
     elif args.cmd == "park":
         print(_moved(args.id, "parked", conditions.park(conn, policy, repo, now, args.id, args.reason, args.until)))
     elif args.cmd == "set":
-        task_id, changed = planning.set_fields(conn, now, args.id, kv(args.fields), kv(args.ref, "--ref"))
+        fields = kv(args.fields)
+        fields.update({f"attrs.{k}": v for k, v in kv(args.attr, "--attr").items()})
+        task_id, changed = planning.set_fields(conn, now, args.id, fields, kv(args.ref, "--ref"))
         print(f"{'set' if changed else 'unchanged'} {task_id}")
     elif args.cmd == "evidence":
         print(f"evidence {planning.evidence(conn, policy, now, args.id, kv(args.pairs))}")

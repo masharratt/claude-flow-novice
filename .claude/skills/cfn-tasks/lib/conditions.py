@@ -1,7 +1,7 @@
 """External conditions (G7) and the block/park verbs.
 
 A condition is a named external fact (assets delivered, a vendor reply) with an optional
-probe. blocked_by entries may be "cond:<name>". The reconciler probes every condition once
+probe. blocked_by entries may be "cond:<name>" or "pass:<task>" (passblock.py). The reconciler probes every condition once
 per tick (probe protocol: input [{"id": "cond:<name>", "name", "kind": "condition"}],
 output {"cond:<name>": {"met": true}}; only a JSON true counts). A condition with no probe
 is set by hand (`cond set <name> met|unmet`). A blocked task whose blockers are all met
@@ -11,6 +11,7 @@ import os
 import shlex
 import subprocess
 
+import passblock
 import probes
 from landprobe import ProbeFailure
 from ledger import Refused, get_task, iso, task_dict, validate_name, write_tx
@@ -103,13 +104,19 @@ def blocked_from(conn, task_id):
 
 
 def satisfied(tick, task, states):
-    """{blocker: evidence} when every blocker is a met condition or a landed task, else None."""
+    """{blocker: evidence} when every blocker is a met condition, a landed task or a proved
+    pass:<task> candidate, else None."""
     out = {}
     for b in task["blocked_by"]:
         if b.startswith("cond:"):
             if states.get(b[len("cond:"):]) != "met":
                 return None
             out[b] = "met"
+        elif passblock.is_pass(b):
+            met, detail = passblock.check(tick, b)
+            if not met:
+                return None
+            out[b] = detail
         elif tick._landed(b):
             out[b] = "landed"
         else:
@@ -125,6 +132,8 @@ def unblock(tick, task, evidence, states):
     blockers = ", ".join(sorted(evidence))
     if not tick.act:
         tick.lines.append(f"UNBLOCK {task['id']} blocked -> {target} blockers=[{blockers}] (dry)")
+        if target in ("planned", "ready"):
+            tick.would_ready.append((task["id"], target))
         return
     hook = os.environ.get(TEST_HOOK_ENV)
     if hook:

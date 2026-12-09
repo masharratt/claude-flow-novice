@@ -84,7 +84,7 @@ def load(repo):
                       {f"{s}.{k}" for s in policy["stages"] for k in STAGE_KEYS})
     # A built-in probe name is a promise about what proof means; policy cannot swap its command.
     bad_probes = sorted(f"probes.{name}" for name in policy["probes"] if name in BUILTIN_PROBES)
-    bad = bad_stages + bad_disabled + bad_keys + bad_probes + _bad_overrides(policy)
+    bad = bad_stages + bad_disabled + bad_keys + bad_probes + _bad_overrides(policy) + _bad_on_ready(policy)
     if bad:
         raise LedgerError(f"policy invalid: {path} unexpected=[{', '.join(bad)}]")
     return policy
@@ -98,6 +98,20 @@ def _bad_overrides(policy):
               and entry.get("stage") in STAGES and isinstance(entry.get("probe"), str) and entry["probe"])
         if not ok:
             out.append(f"probe_overrides[{i}]")
+    return out
+
+
+def _bad_on_ready(policy):
+    """on_ready: null or a command string; on_ready_paused: bool; on_ready_timeout_s: int > 0."""
+    out = []
+    cmd = policy.get("on_ready")
+    if cmd is not None and not (isinstance(cmd, str) and cmd.strip()):
+        out.append("on_ready")
+    if not isinstance(policy.get("on_ready_paused", False), bool):
+        out.append("on_ready_paused")
+    timeout = policy.get("on_ready_timeout_s", 120)
+    if isinstance(timeout, bool) or not isinstance(timeout, int) or timeout <= 0:
+        out.append("on_ready_timeout_s")
     return out
 
 

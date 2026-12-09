@@ -49,9 +49,13 @@ def land_proof(repo, policy, task):
 
 
 def check_blockers(conn, blockers):
-    """blocked_by entries: task ids/aliases or cond:<name>; a condition must exist."""
+    """blocked_by entries: task ids/aliases, cond:<name> (must exist) or pass:<task> (any task id;
+    an unknown task is simply not met yet)."""
     for entry in blockers:
         validate_name("blocked-by id", entry)
+    empty = [b for b in blockers if b in ("cond:", "pass:")]
+    if empty:
+        raise Refused(f"blocker needs a name missing=[name after {', '.join(empty)}]")
     missing = [b for b in blockers if b.startswith("cond:") and
                not conn.execute("SELECT 1 FROM conditions WHERE name=?", (b[len("cond:"):],)).fetchone()]
     if missing:

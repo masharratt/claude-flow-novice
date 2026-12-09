@@ -114,13 +114,7 @@ def check_one(repo, policy, ref, task):
 
 
 def _proof_cfg(policy):
-    cfg = dict(pf.DEFAULT_CFG)
-    pconf = (policy or {}).get("proof")
-    if isinstance(pconf, dict):
-        for k, v in pconf.items():
-            if v is not None:
-                cfg[k] = v
-    return cfg
+    return pf.policy_cfg(policy)
 
 
 def _landing_commit_for(repo, ref, sha, method, policy):

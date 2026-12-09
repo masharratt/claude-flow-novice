@@ -38,6 +38,17 @@ DEFAULT_CFG = {
 }
 
 
+def policy_cfg(policy):
+    """DEFAULT_CFG overlaid with the policy's "proof" keys (None values ignored)."""
+    cfg = dict(DEFAULT_CFG)
+    pconf = (policy or {}).get("proof")
+    if isinstance(pconf, dict):
+        for k, v in pconf.items():
+            if v is not None:
+                cfg[k] = v
+    return cfg
+
+
 class ProofGitError(Exception):
     """Raised when a git subprocess fails or times out."""
 

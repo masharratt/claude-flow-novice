@@ -15,6 +15,7 @@ import subprocess
 import time
 
 import conditions
+import onready
 import probes
 from landprobe import ProbeFailure
 from ledger import TERMINAL, iso, parse_time, task_dict, write_tx
@@ -32,6 +33,7 @@ class Tick:
     def __init__(self, conn, policy, repo, now, act):
         self.conn, self.policy, self.repo, self.now, self.act = conn, policy, repo, now, act
         self.lines, self.breaches, self.acted, self.probe_failures, self.moved = [], [], 0, 0, 0
+        self.would_ready = []  # (task id, stage) a dry tick would unblock into the ready set
 
     # -------------------------------------------------------------- alerts
     def _alert(self, task_id, stage, key):
@@ -111,7 +113,7 @@ class Tick:
                        if not val]
             if missing:
                 out.append(("blocked-incomplete", missing))
-            landed = [d for d in task["blocked_by"] if not d.startswith("cond:") and self._landed(d)]
+            landed = [d for d in task["blocked_by"] if not d.startswith(("cond:", "pass:")) and self._landed(d)]
             if landed:
                 out.append(("dep-landed", [f"unblock (dep landed: {', '.join(landed)})"]))
         cap = self._alert(task["id"], task["stage"], f"snooze-cap|{task['owner']}|{task['deadline_at']}")
@@ -260,6 +262,7 @@ class Tick:
                 continue
             for kind, missing in self.find_breaches(task, facts, skipped):
                 self.ladder(task, kind, missing)
+        onready.run(self)
         self.deliver()
         open_after = len(open_tasks) - self.moved
         return {"tasks": len(tasks), "open": open_after, "breaches": len(self.breaches),

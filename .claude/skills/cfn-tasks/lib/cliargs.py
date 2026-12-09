@@ -66,6 +66,8 @@ def build_parser():
     se.add_argument("id")
     se.add_argument("fields", nargs="*", metavar="K=V")
     se.add_argument("--ref", action="append", default=[], metavar="K=V")
+    se.add_argument("--attr", action="append", default=[], metavar="K=V",
+                    help="same as attrs.K=V (e.g. --attr candidate=<sha> for pass:<task> blockers)")
     ev = sub.add_parser("evidence", parents=w, help="append evidence k=v; never moves or closes")
     ev.add_argument("id")
     ev.add_argument("pairs", nargs="*", metavar="K=V")

@@ -81,6 +81,8 @@ def plan_values(fields, current_attrs=None):
         else:
             out["notes"] = str(value)
     if attrs_touched:
+        if "candidate" in attrs and not valid_sha(attrs["candidate"]):
+            raise Refused(f"attrs.candidate must be a 7-40 hex sha unexpected=[{attrs['candidate']}]")
         out["attrs"] = json.dumps(attrs, sort_keys=True)
     return out
 

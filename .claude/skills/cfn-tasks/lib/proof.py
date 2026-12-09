@@ -30,13 +30,7 @@ class ProofNotFound(Exception):
 
 
 def _proof_cfg(policy):
-    base = dict(pf.DEFAULT_CFG)
-    pconf = (policy or {}).get("proof")
-    if isinstance(pconf, dict):
-        for k, v in pconf.items():
-            if v is not None:
-                base[k] = v
-    return base
+    return pf.policy_cfg(policy)
 
 
 def _notes_ref(policy):
