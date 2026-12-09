@@ -545,6 +545,16 @@ def merge_land_check(repo, notes_commit, sha, old_tip, cfg=None, *, deadline=Non
     edited = sorted(set(_changed_paths(repo, first, full, deadline=deadline))
                     & set(_changed_paths(repo, cand, full, deadline=deadline)))
     if edited:
+        # Both sides edited these paths. Content equal to git's own clean
+        # auto-merge is not an edit of the merge's own; a conflicting merge
+        # (merge-tree exit 1) gets no such allowance, so hand-resolved hunks
+        # still need proof on the merge itself.
+        auto = git_run(repo, ["merge-tree", "--write-tree", "--no-messages", first, cand], deadline=deadline)
+        if auto.returncode == 0 and auto.stdout.strip():
+            auto_tree = auto.stdout.split()[0]
+            differs = set(_changed_paths(repo, auto_tree, full, deadline=deadline))
+            edited = [p for p in edited if p in differs]
+    if edited:
         return {"allowed": False, "candidate": cand,
                 "reason": f"merge {full[:12]} changes path(s) matching neither parent: {', '.join(edited[:5])}"}
     return {"allowed": True, "candidate": cand, "reason": None}

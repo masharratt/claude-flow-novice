@@ -504,6 +504,48 @@ test_r14_merge_landing() {
     ne 0 "$RC" "R14 merge that edits a candidate file refused"
 }
 
+# R15: both sides edit the same file. A clean git auto-merge is not an edit of
+# the merge's own (2026-12-08: tools/limits.conf on MDTWII); a hand-resolved
+# conflict still is.
+r15_setup() { # name main_line candidate_line -> T, C, merge ready to commit
+    fresh_bare "$1"
+    lk install "$T/origin.git"
+    lk mode "$T/origin.git" enforce
+    printf 'l1\nl2\nl3\nl4\nl5\nl6\n' > "$T/work/limits.conf"
+    git -C "$T/work" add limits.conf; git -C "$T/work" commit -qm base
+    BASE=$(git -C "$T/work" rev-parse HEAD); add_full_proof "$BASE"
+    ct proof push origin; gp "$T/work" push origin main
+    git -C "$T/work" checkout -q -b cand "$BASE"
+    sed -i "s/^$3\$/$3-cand/" "$T/work/limits.conf"
+    git -C "$T/work" commit -qam candidate; C=$(git -C "$T/work" rev-parse HEAD)
+    git -C "$T/work" checkout -q main
+    sed -i "s/^$2\$/$2-main/" "$T/work/limits.conf"
+    git -C "$T/work" commit -qam "main moved"; M=$(git -C "$T/work" rev-parse HEAD); add_full_proof "$M"
+    add_full_proof "$C"; ct proof push origin; gp "$T/work" push origin main
+}
+test_r15_auto_merged_shared_file() {
+    log_step "R15 GIVEN both sides edit one file, a clean auto-merge passes and a hand-resolved conflict does not"
+    r15_setup r15a l1 l6
+    git -C "$T/work" merge -q --no-ff -m "land" cand
+    gp "$T/work" push origin main
+    eq 0 "$RC" "R15 clean auto-merge of a shared file accepted ($OUT)"
+
+    r15_setup r15b l3 l3
+    git -C "$T/work" merge -q --no-ff cand >/dev/null 2>&1 || true
+    printf 'l1\nl2\nl3-resolved\nl4\nl5\nl6\n' > "$T/work/limits.conf"
+    git -C "$T/work" add limits.conf; git -C "$T/work" commit -qm "land, conflict resolved by hand"
+    gp "$T/work" push origin main
+    ne 0 "$RC" "R15 hand-resolved conflict refused"
+    has "$OUT" "limits.conf" "R15 refusal names the conflicted file"
+
+    r15_setup r15c l1 l6
+    git -C "$T/work" merge -q --no-ff --no-commit cand
+    echo "extra" >> "$T/work/limits.conf"; git -C "$T/work" add limits.conf
+    git -C "$T/work" commit -qm "auto-merge plus an extra line"
+    gp "$T/work" push origin main
+    ne 0 "$RC" "R15 auto-merge with an extra edit refused"
+}
+
 test_r1_install_idempotent_and_chaining
 test_r2_enforce_without_proof
 test_r3_proof_first_then_main
@@ -518,4 +560,5 @@ test_r11_uninstall_restores_chained_hook
 test_r12_never_runs_files_from_pushed_tree
 test_r13_install_remote_through_ssh_semantics
 test_r14_merge_landing
+test_r15_auto_merged_shared_file
 print_test_summary
