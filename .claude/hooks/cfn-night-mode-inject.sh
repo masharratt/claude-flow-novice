@@ -8,7 +8,8 @@
 # Flag ON  + SessionStart: plain stdout = "NIGHT MODE ACTIVE (since <ts>). Full contract:"
 #                          + SKILL.md body read at runtime, frontmatter stripped.
 #                          (SessionStart re-fires on resume AND compaction.)
-# Flag ON  + UserPromptSubmit: JSON hookSpecificOutput.additionalContext (~60-token reminder).
+# Flag ON  + UserPromptSubmit: JSON hookSpecificOutput.additionalContext (~60-token reminder),
+#                          first prompt per session_id only (and the same for the review reminder).
 # Flag OFF + pending-review marker: review reminder in the event-correct shape
 #                                   (plain text for SessionStart, JSON for UserPromptSubmit).
 # Flag OFF + no marker: silent. jq missing: fail-open exit 0.
@@ -41,6 +42,19 @@ emit_ups(){ # emit_ups <context-text> -> valid UserPromptSubmit JSON via jq -n
         '{hookSpecificOutput:{hookEventName:"UserPromptSubmit",additionalContext:$ctx}}'
 }
 
+# Once per session: the UserPromptSubmit text speaks on the first prompt only.
+# State file ups-<session_id> under the cache dir; no session_id -> always speak.
+# Returns 0 when the caller may speak (and records it), 1 when already spoken.
+ups_first_prompt(){
+    local sid state_dir
+    sid=$(printf '%s' "$INPUT" | jq -rj '.session_id // empty' 2>/dev/null | tr -c 'A-Za-z0-9._-' '_')
+    [ -n "$sid" ] || return 0
+    state_dir="${XDG_CACHE_HOME:-$HOME/.cache}/cfn-night-mode"
+    [ -f "$state_dir/ups-$sid" ] && return 1
+    { mkdir -p "$state_dir" && : > "$state_dir/ups-$sid"; } 2>/dev/null || true
+    return 0
+}
+
 skill_body(){
     # strip YAML frontmatter, then leading blank lines
     awk 'NR==1 && $0=="---" {fm=1; next}
@@ -61,7 +75,7 @@ if [ -n "$FLAG_TS" ]; then
             ;;
         *)
             REMINDER=$(printf 'Night mode is ON: no AskUserQuestion, no plan stalls; no user is awake to answer. Decide with the most conservative reversible option; never widen scope. Never execute destructive ops: DB DELETE/DROP/TRUNCATE, deploys, unlisted git push, force/reset/clean, credential changes, new Anthropic provider calls. Defer those as blocking proposed decisions instead. Log every choice now with decision-log record.sh (slug night-%s) and continue. Commit finished work; git push only to the night-mode-push-allow list of the project (plain fast-forward), never force, delete or rewrite. Full contract was injected at session start.' "$(date +%F)")
-            emit_ups "$REMINDER"
+            ups_first_prompt && emit_ups "$REMINDER"
             ;;
     esac
     exit 0
@@ -75,7 +89,7 @@ if [ -f "$PENDING" ]; then
     REMINDER="${PRE}${MARKER_TS}${MID}"
     case "$EVENT" in
         SessionStart) printf '%s\n' "$REMINDER" ;;
-        *)            emit_ups "$REMINDER" ;;
+        *)            ups_first_prompt && emit_ups "$REMINDER" ;;
     esac
 fi
 

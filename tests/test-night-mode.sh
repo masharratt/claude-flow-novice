@@ -14,6 +14,7 @@ INJECT="$ROOT/.claude/hooks/cfn-night-mode-inject.sh"
 TMP=$(mktemp -d "${TMPDIR:-/tmp}/nm-test-XXXXXX")
 export CFN_NIGHT_MODE_DIR="$TMP/home"       # flag / pending / events live here
 export CFN_NIGHT_SETTINGS="$TMP/settings.json"
+export XDG_CACHE_HOME="$TMP/cache"           # once-per-session UPS state lives here
 export DB_PATH="$TMP/decisions.db"
 # Jev scores drive the important/routine split: read them from a fixture log, and keep the
 # live scorer out so a real API call can never move a row between files mid-test.
@@ -205,6 +206,7 @@ IN_UPS=$(bash "$INJECT" <<<"$UPS_PAYLOAD" 2>&1)
 { [ -z "$IN_SS" ] && [ -z "$IN_UPS" ]; } \
   && ok "inject: flag off + no marker -> both events silent" || no "inject dual-off (ss=$IN_SS ups=$IN_UPS)"
 
+rm -rf "$XDG_CACHE_HOME"
 printf '%s\n' "$(date -u +%Y-%m-%dT%H:%M:%SZ)" > "$PENDING"
 MK_SS=$(bash "$INJECT" <<<"$SS_PAYLOAD" 2>&1)
 MK_UPS=$(bash "$INJECT" <<<"$UPS_PAYLOAD" 2>/dev/null)
@@ -214,7 +216,26 @@ MK_CTX=$(printf '%s' "$MK_UPS" | jq -r '.hookSpecificOutput.additionalContext //
   && ok "pending marker: SessionStart plain-stdout review reminder" || no "marker SS reminder ($MK_SS)"
 { [ "$MK_NAME" = "UserPromptSubmit" ] && echo "$MK_CTX" | grep -qi "decisions await review"; } \
   && ok "pending marker: UserPromptSubmit JSON review reminder" || no "marker UPS (name=$MK_NAME ctx=$MK_CTX)"
+MK_UPS2=$(bash "$INJECT" <<<"$UPS_PAYLOAD" 2>/dev/null)
+[ -z "$MK_UPS2" ] && ok "pending marker: second prompt same session is silent" || no "pending 2nd UPS ($MK_UPS2)"
 rm -f "$PENDING"
+
+# once-per-session: UPS reminder speaks on the first prompt only
+rm -rf "$XDG_CACHE_HOME"
+bash "$NM" on >/dev/null 2>&1
+ONCE1=$(bash "$INJECT" <<<"$UPS_PAYLOAD" 2>/dev/null)
+ONCE2=$(bash "$INJECT" <<<"$UPS_PAYLOAD" 2>/dev/null)
+{ [ -n "$ONCE1" ] && [ -z "$ONCE2" ]; } \
+  && ok "second prompt same session is silent" || no "UPS once (first=$ONCE1 second=$ONCE2)"
+ONCE3=$(bash "$INJECT" <<<'{"session_id":"s-other","hook_event_name":"UserPromptSubmit","prompt":"hi"}' 2>/dev/null)
+[ -n "$ONCE3" ] && ok "new session speaks again" || no "new session silent"
+ONCE_SS=$(bash "$INJECT" <<<"$SS_PAYLOAD" 2>&1)
+echo "$ONCE_SS" | grep -q "NIGHT MODE ACTIVE (since" \
+  && ok "SessionStart still injects after UPS state exists" || no "SS after once ($ONCE_SS)"
+ls "$XDG_CACHE_HOME/cfn-night-mode/ups-s1" >/dev/null 2>&1 \
+  && ok "state file ups-<session_id> under cache dir" || no "state file missing"
+bash "$NM" off >/dev/null 2>&1
+reset_state
 
 echo "=== group 4: report ==="
 reset_state
@@ -500,6 +521,7 @@ grep -q "night-mode-push-allow" "$TMP/ask6.err" && ! grep -q "NEVER git push" "$
 SKILL_MD="$ROOT/.claude/skills/cfn-night-mode/SKILL.md"
 grep -q "night-mode-push-allow" "$SKILL_MD" && ! grep -qiE "NEVER (git )?push" "$SKILL_MD" \
   && ok "SKILL.md: push rule names the allowlist" || no "SKILL.md push rule not updated"
+rm -rf "$XDG_CACHE_HOME"
 UP6=$(bash "$INJECT" <<<"$UPS_PAYLOAD" 2>/dev/null)
 echo "$UP6" | grep -q "night-mode-push-allow" && ! echo "$UP6" | grep -qi "never push" \
   && ok "per-turn reminder: push rule names the allowlist" || no "inject reminder ($UP6)"
