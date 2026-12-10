@@ -24,6 +24,7 @@ as_policy_load() {
   AS_HANDOFF_RE='(^|/)[^/]*[Hh][Aa][Nn][Dd][Oo][Ff][Ff][^/]*$'
   AS_ERROR_RE='^[[:space:]]*(API Error|Error: (API|usage|rate)|Claude AI usage limit|usage limit reached|Request was aborted|Content filter|content_filter|overloaded_error)'
   AS_STUCK_AFTER_MIN=30
+  AS_NUDGE_AFTER_MIN=30
   AS_FLAP_SECS=60
   AS_FALLBACK_OWNER=""
   AS_EVENTS_MAX_BYTES=5242880
@@ -37,6 +38,7 @@ as_policy_load() {
         DONE_RE) AS_DONE_RE="$v" ;;
         HANDOFF_RE) AS_HANDOFF_RE="$v" ;;
         ERROR_RE) AS_ERROR_RE="$v" ;;
+        NUDGE_AFTER_MIN) [[ "$v" =~ ^[0-9]+$ ]] && AS_NUDGE_AFTER_MIN="$v" ;;
         STUCK_AFTER_MIN) [[ "$v" =~ ^[0-9]+$ ]] && AS_STUCK_AFTER_MIN="$v" ;;
         FLAP_SECS) [[ "$v" =~ ^[0-9]+$ ]] && AS_FLAP_SECS="$v" ;;
         FALLBACK_OWNER) AS_FALLBACK_OWNER="$v" ;;
@@ -200,7 +202,7 @@ as_send_mail() { # SESSION ADDR KIND BODY
 # turn; AS_CLEAR_HANDOFF=1 starts a new turn.
 as_transition() {
   local engine="$1" session="$2" state="$3" detail cwd="${5:-$PWD}"
-  local f now old="" old_state="" old_detail="" seq=0 since last_mail=0 mailed='[]' handoff=false
+  local nseq=-1 f now old="" old_state="" old_detail="" seq=0 since last_mail=0 mailed='[]' handoff=false
   local changed=0 mail="none" key addr kind body tsock="" tpane="" task="${CFN_TASK_ID:-}"
   detail=$(as_detail "$4")
   case " $AS_STATES " in *" $state "*) ;; *) return 0 ;; esac
@@ -214,6 +216,7 @@ as_transition() {
     old_state=$(jq -r '.state // ""' <<<"$old" 2>/dev/null)
     old_detail=$(jq -r '.detail // ""' <<<"$old" 2>/dev/null)
     seq=$(jq -r '.seq // 0' <<<"$old" 2>/dev/null)
+    nseq=$(jq -r '.nudged_seq // "null"' <<<"$old" 2>/dev/null)
     since=$(jq -r '.since_epoch // 0' <<<"$old" 2>/dev/null)
     last_mail=$(jq -r '.last_mail_epoch // 0' <<<"$old" 2>/dev/null)
     mailed=$(jq -c '.mailed // []' <<<"$old" 2>/dev/null)
@@ -229,7 +232,8 @@ as_transition() {
   [ "${AS_SET_HANDOFF:-0}" = 1 ] && handoff=true
   case "$state" in done|stuck|ended) handoff=false ;; esac
   if [ "$state" != "$old_state" ] || [ "$detail" != "$old_detail" ]; then changed=1; fi
-  if [ "$state" != "$old_state" ]; then seq=$((seq + 1)); since="$now"; fi
+  if [ "$state" != "$old_state" ]; then seq=$((seq + 1)); since="$now"; nseq=-1; fi
+  [[ "$nseq" =~ ^-?[0-9]+$ ]] || nseq=null
   [[ "${since:-}" =~ ^[0-9]+$ ]] && [ "$since" -gt 0 ] || since="$now"
 
   if [ "$changed" = 1 ]; then
@@ -256,12 +260,12 @@ as_transition() {
       --arg osrc "$AS_OWNER_SOURCE" --arg state "$state" --arg detail "$detail" \
       --argjson since "$since" --argjson now "$now" --arg host "$(as_host)" --arg cwd "$cwd" \
       --arg tsock "$tsock" --arg tpane "$tpane" --arg task "$task" --argjson seq "$seq" \
-      --argjson lm "$last_mail" --argjson mailed "${mailed:-[]}" --argjson ho "$handoff" \
+      --argjson lm "$last_mail" --argjson mailed "${mailed:-[]}" --argjson ho "$handoff" --argjson nseq "$nseq" \
       '{v:$v, session:$session, engine:$engine, owner:$owner, owner_source:$osrc, state:$state,
         detail:$detail, since:($since|todate), updated:($now|todate), host:$host, cwd:$cwd,
         tmux:(if $tpane == "" then null else {socket:$tsock, pane:$tpane} end),
         task_id:(if $task == "" then null else $task end), seq:$seq,
-        since_epoch:$since, updated_epoch:$now, last_mail_epoch:$lm, mailed:$mailed, turn_handoff:$ho}' \
+        since_epoch:$since, updated_epoch:$now, last_mail_epoch:$lm, mailed:$mailed, turn_handoff:$ho, nudged_seq:$nseq}' \
       > "$tmp" 2>/dev/null; then
     mv -f "$tmp" "$f"
   else
@@ -283,6 +287,33 @@ as_transition() {
     local tb; tb=$(as_tasks_bin)
     [ -f "$tb" ] && as_bg bash "$tb" evidence "$task" "agent_state=$state"
   fi
+  return 0
+}
+
+# as_nudge FILE SESSION STATE SINCE_EPOCH OWNER DETAIL NOW: one mail per (state, seq) asking
+# the owner to close a done lane or answer a waiting one; nudged_seq in the record dedupes.
+# The record is re-read under the per-session lock: a hook may have moved the lane on since the
+# sweep read it. A record with no nudged_seq predates this feature: it is marked, never mailed.
+as_nudge() {
+  local f="$1" s="$2" st="$3" since="$4" owner="$5" detail="$6" now="$7" seq ns cur addr kind body tmp send=0
+  addr=$(as_mail_addr "$owner")
+  as_lock "$s"
+  cur=$(jq -r '.state // ""' "$f" 2>/dev/null)
+  seq=$(jq -r '.seq // 0' "$f" 2>/dev/null); ns=$(jq -r '.nudged_seq // "legacy"' "$f" 2>/dev/null)
+  if [ "$cur" = "$st" ] && [ "$seq" != "$ns" ]; then
+    tmp="$f.tmp.$$"
+    if jq --argjson q "$seq" '.nudged_seq = $q' "$f" > "$tmp" 2>/dev/null && mv -f "$tmp" "$f"; then
+      [ "$ns" != legacy ] && [ -n "$addr" ] && send=1
+    else rm -f "$tmp"; fi
+  fi
+  as_unlock
+  [ "$send" = 1 ] || return 0
+  if [ "$st" = waiting ]; then
+    kind=ask; body=$(printf 'lane %s has waited %s min: answer it\nquestion: %s' "$s" $(( (now - since) / 60 )) "$detail")
+  else
+    kind=fyi; body=$(printf 'lane %s has been done for %s min: close it\ndetail: %s' "$s" $(( (now - since) / 60 )) "$detail")
+  fi
+  as_bg as_send_mail "$s" "$addr" "$kind" "$body"
   return 0
 }
 
