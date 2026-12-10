@@ -92,6 +92,21 @@ RC=$(CFN_MODEL_JUSTIFY=deny run "$(wp opus $'Why opus: risky')")
 RC=$(CFN_MODEL_JUSTIFY=off run "$(wp opus 'design the thing')")
 [ "$RC" = 0 ] && ! grep -q additionalContext "$TMP/out.txt" && ok "off mode silent" || no "off rc=$RC"
 
+echo "## rule 4 review fixes"
+BIG="$TMP/big.txt"; { echo "Why opus: plan-critical"; head -c 300000 /dev/zero | tr '\0' 'x'; echo; } > "$BIG"
+RC=$(run "$(jq -nc --rawfile p "$BIG" '{hook_event_name:"PreToolUse",tool_name:"Agent",tool_input:{description:"Plan it",subagent_type:"general-purpose",model:"opus",prompt:$p}}')")
+[ "$RC" = 0 ] && ! grep -q additionalContext "$TMP/out.txt" && ok "300KB prompt with why line: no SIGPIPE false warning" || no "big rc=$RC"
+RC=$(run "$(wp claude-opus-5-5 'design the thing')")
+[ "$RC" = 0 ] && grep -q additionalContext "$TMP/out.txt" && ok "full model id claude-opus-5-5 without why warns" || no "full id rc=$RC $(cat "$TMP/out.txt")"
+RC=$(run "$(wp claude-opus-5-5 $'Why opus: risky')")
+[ "$RC" = 0 ] && ! grep -q additionalContext "$TMP/out.txt" && ok "full model id with why silent" || no "full id why rc=$RC"
+RC=$(run "$(wp opus $'Goal: x\n**Why opus:** plan-critical')")
+[ "$RC" = 0 ] && ! grep -q additionalContext "$TMP/out.txt" && ok "markdown bold Why line accepted" || no "bold rc=$RC $(cat "$TMP/out.txt")"
+RC=$(run "$(wp opus $'  why OPUS:reason')")
+[ "$RC" = 0 ] && ! grep -q additionalContext "$TMP/out.txt" && ok "leading spaces, any case, no space after colon accepted" || no "lenient rc=$RC"
+RC=$(run "$(wp opus 'we chose it. Why opus: mid-line')")
+[ "$RC" = 0 ] && grep -q additionalContext "$TMP/out.txt" && ok "mid-line Why not accepted" || no "midline rc=$RC"
+
 echo "## subagents are still governed by the depth rule only"
 RC=$(printf '{"agent_id":"a1","agent_type":"researcher","tool_name":"Agent","tool_input":{"subagent_type":"general-purpose","model":"sonnet","prompt":"x"}}' | bash "$GUARD" 2>"$TMP/err.txt"; echo $?)
 [ "$RC" = 2 ] && has err.txt "nested subagent" && ok "nested spawn still blocked by depth rule" || no "depth rc=$RC"

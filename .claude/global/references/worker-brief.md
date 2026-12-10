@@ -19,7 +19,7 @@ You are a leaf agent. Do not spawn subagents; do the work yourself.
 - Goal, Files, Verify command, Done predicate and Report format are required. A brief missing one is not ready to send.
 - Failing test is required for code changes. Research and doc briefs write "none" and say what proves the result instead (paths, line numbers, quotes).
 - Steps are concrete enough that a worker who has not seen this chat cannot guess wrong. If you cannot write them, the work is planning, not building: do it yourself or use Opus.
-- The "Why opus:" or "Why fable:" line must start the line, in exactly that form. `cfn-spawn-depth-guard.sh` rule 4 warns when it is missing (`CFN_MODEL_JUSTIFY=deny` blocks, `=off` silences).
+- The "Why opus:" or "Why fable:" line must start the line (leading spaces, bold and any case are fine; a mid-line "Why opus:" does not count). `cfn-spawn-depth-guard.sh` rule 4 warns when it is missing (`CFN_MODEL_JUSTIFY=deny` blocks, `=off` silences).
 
 ## Which model
 - Sonnet: build, research, tests, diff review, given a brief that follows this template.

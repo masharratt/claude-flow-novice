@@ -110,10 +110,13 @@ if [ -z "$AGENT_ID" ]; then
   # Rule 4: opus/fable needs a "Why <model>:" line in the prompt.
   JUSTIFY_MODE="${CFN_MODEL_JUSTIFY:-warn}"
   MODEL_LC=$(printf '%s' "$MODEL" | tr '[:upper:]' '[:lower:]')
-  if [ "$JUSTIFY_MODE" != "off" ] && { [ "$MODEL_LC" = opus ] || [ "$MODEL_LC" = fable ]; }; then
+  KIND=""
+  case "$MODEL_LC" in *opus*) KIND=opus ;; *fable*) KIND=fable ;; esac
+  if [ "$JUSTIFY_MODE" != "off" ] && [ -n "$KIND" ]; then
     JPROMPT=$(printf '%s' "$RAW" | jq -r '.tool_input.prompt // empty' 2>/dev/null || true)
-    if ! printf '%s\n' "$JPROMPT" | grep -Eq "^Why (opus|fable): "; then
-      JMSG="MODEL JUSTIFICATION MISSING: model ${MODEL_LC} requested but the prompt has no line starting 'Why ${MODEL_LC}: <reason>'. Sonnet is the default when the brief follows ~/.claude/references/worker-brief.md; use opus/fable only for planning, architecture, plan review or final review of risky changes, and say why. (rule 4 in cfn-spawn-depth-guard.sh; CFN_MODEL_JUSTIFY=${JUSTIFY_MODE})"
+    # Here-string, not a pipe: grep -q exits early and a pipe under pipefail turns that into a false miss.
+    if ! grep -Eiq '^[[:space:]*_]*why (opus|fable)[*_]*:' <<<"$JPROMPT"; then
+      JMSG="MODEL JUSTIFICATION MISSING: model ${MODEL_LC} requested but the prompt has no line starting 'Why ${KIND}: <reason>' (must start the line; leading spaces, bold and any case are fine, mid-line is not). Sonnet is the default when the brief follows ~/.claude/references/worker-brief.md; use opus/fable only for planning, architecture, plan review or final review of risky changes, and say why. (rule 4 in cfn-spawn-depth-guard.sh; CFN_MODEL_JUSTIFY=${JUSTIFY_MODE})"
       if [ "$JUSTIFY_MODE" = "deny" ]; then
         printf '%s\n' "$JMSG" >&2
         exit 2
