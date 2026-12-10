@@ -42,24 +42,17 @@ Use only these four slugs (user, 2026-12-09): `gpt-6.2-astra`, `gpt-6.2-sol`,
 `gpt-6-sol`) was refused on 2026-12-09 with "not supported when using Codex with a ChatGPT
 account". Fleet and tmux lane start scripts must pass one of these four.
 
-Each has a role, split by task shape (user, 2026-09-03: "when using codex, use luna max for
-most requests, sol high for problem solving"). Live slugs per `~/.codex/models_cache.json`
-(checked 2026-11-17, codex-cli 0.170.0): `gpt-6-luna`, `gpt-6.2-sol`, `gpt-6.2-astra`, `gpt-6.1-terra`.
-Both 6.2 slugs answered a live `codex exec` on the ChatGPT subscription 2026-11-17.
+Pick by task from the table below (user, 2026-12-09: "the new table wins"; it replaces the
+2026-09-03 "luna max for most requests, sol high for problem solving" rule). Live slugs per
+`~/.codex/models_cache.json` (checked 2026-11-17, codex-cli 0.170.0); both 6.2 slugs answered
+a live `codex exec` on the ChatGPT subscription 2026-11-17.
 
-- **Most requests: `gpt-6-luna` at `model_reasoning_effort: "max"`.** Read-heavy sweeps,
-  mechanical implementation of a specified plan, second-opinion review.
-- **Problem solving: `gpt-6.2-sol` at `model_reasoning_effort: "high"`.** Root-cause hunts,
-  a failure nobody has explained yet, a design fork with no obvious answer.
-- **Mid-tier: `gpt-6.1-terra`, roughly Claude Sonnet level (user, 2026-11-18).** Routine
-  coding and checks where Codex is wanted but luna max is more than the job needs; the
-  Codex counterpart of a `sonnet` subagent. Its effort defaults to `low` (ladder low to
-  `ultra`), so always set `model_reasoning_effort`. Live-tested 2026-11-18.
-- **Complex tasks: `gpt-6.2-astra` (user, 2026-12-09).** Planning and carrying out a
-  complex, changing project, or an open-ended problem that needs trade-offs weighed and
-  assumptions tested. Use `medium` for complex projects, `xhigh` for open-ended problems.
+- **`gpt-6.1-terra` can be used a lot (user, 2026-12-09).** Roughly Claude Sonnet level
+  for well-defined tasks, which most fleet briefs are; the Codex counterpart of a `sonnet`
+  subagent. Its effort defaults to `low`, so always set `model_reasoning_effort`.
+- **`gpt-6.2-astra` is for complex tasks** (user, 2026-12-09): the three astra rows below.
 
-OpenAI's own guide (pasted by the user, 2026-12-09; "Extra high" is `xhigh`):
+OpenAI's guide (pasted by the user, 2026-12-09; "Extra high" is `xhigh`):
 
 | Model and effort | Fits |
 | --- | --- |
@@ -72,7 +65,7 @@ OpenAI's own guide (pasted by the user, 2026-12-09; "Extra high" is `xhigh`):
 | `gpt-6.2-astra` medium | Planning and carrying out complex projects, adjusting as new information comes in |
 | `gpt-6.2-astra` xhigh | Open-ended problems that need trade-offs weighed and assumptions tested |
 
-Set both fields on every call. Both gpt-6 models default to `medium` and support the full
+Set both fields on every call. Models default to `medium` (terra to `low`) and support the full
 ladder (low, medium, high, xhigh, max per the cache file), so leaving effort unset
 silently downgrades a delegation meant for hard work. `max` is a real level, not a
 synonym the CLI ignores.
@@ -80,7 +73,7 @@ synonym the CLI ignores.
 CLI form:
 
 ```bash
-codex exec -m gpt-6-luna -c model_reasoning_effort="max" \
+codex exec -m gpt-6.1-terra -c model_reasoning_effort="medium" \
   --sandbox read-only -C <abs repo path> -o /tmp/codex-answer.md "<prompt>"
 ```
 

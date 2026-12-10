@@ -46,7 +46,7 @@ since `codex mcp-server` was removed in codex-cli 0.156.1.
 ## Call shape
 
 ```bash
-codex exec -m gpt-6-luna -c model_reasoning_effort="max" \
+codex exec -m gpt-6.1-terra -c model_reasoning_effort="medium" \
   --sandbox read-only -C /abs/target/repo -o /tmp/codex-answer.md "<prompt>"
 ```
 
@@ -56,7 +56,7 @@ codex exec -m gpt-6-luna -c model_reasoning_effort="max" \
 | `--sandbox` | `read-only` for review and research, `workspace-write` for implementation; never `danger-full-access` without an explicit user ask |
 | `-o <file>` | Always. Only the final message lands there; raw stdout echoes the whole session |
 | `--json` | Optional: full JSONL event stream when a transcript must be parsed |
-| `-m` | `gpt-6-luna` at `max` effort for sweeps, implementation, review; `gpt-6.2-sol` at `high` for root-cause hunts and design forks; `gpt-6.1-terra` mid-tier; `gpt-6.2-astra` for complex tasks. Only `gpt-6.2-astra`, `gpt-6.2-sol`, `gpt-6.1-terra`, `gpt-6-luna` are accepted (see `~/.claude/references/codex-delegation.md`). Full slugs only |
+| `-m` | Pick model and effort per task from the table in `~/.claude/references/codex-delegation.md` ("Which model, and at what effort"). `gpt-6.1-terra` at `medium` suits most well-defined briefs; `gpt-6.2-sol` for bugs and features in a codebase; `gpt-6.2-astra` for complex tasks. Only `gpt-6.2-astra`, `gpt-6.2-sol`, `gpt-6.1-terra`, `gpt-6-luna` are accepted. Full slugs only |
 
 Follow-ups keep context on the Codex side:
 `codex exec resume <session-id> "<prompt>"` (or `--last` for the newest session).
@@ -66,7 +66,7 @@ Follow-ups keep context on the Codex side:
 ### 1. Review a diff
 
 ```bash
-codex exec -m gpt-6.2-sol -c model_reasoning_effort="high" --sandbox read-only \
+codex exec -m gpt-6.2-sol -c model_reasoning_effort="medium" --sandbox read-only \
   -C /abs/repo -o /tmp/codex-review.md \
   "Review the git diff of unstaged changes for <FOCUS>. Run: git diff <FILE1> <FILE2>. <SPECIFIC QUESTIONS>. Answer under 400 words as a path:line list."
 ```
