@@ -37,7 +37,7 @@ _TA_SBX_DENY_HOME_FILES=(
   .zshrc .zshenv .zprofile .zlogin .gitconfig .npmrc
 )
 # Under the repo toplevel.
-_TA_SBX_DENY_REPO_DIRS=(.claude/hooks)
+_TA_SBX_DENY_REPO_DIRS=(.claude/hooks .claude/cfn-config)
 _TA_SBX_DENY_REPO_FILES=(.claude/settings.json .claude/settings.local.json .mcp.json)
 
 # _ta_sandbox_gate NAME DRY_RUN [SANDBOX_OFF] -> sets _TA_SBX_ON (1 sandbox on, 0 off).

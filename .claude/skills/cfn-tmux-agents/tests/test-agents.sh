@@ -94,10 +94,11 @@ ws_py() { python3 -c 'import json,sys; d=json.loads(sys.argv[1]); print(json.dum
 for eng in claude-sub claude-haiku; do
   row=$(grep -E "^$eng \\| " "$WS_ENG" || true)
   case "$row" in
-    *'--settings $HOME/.claude/cfn-config/worker-settings.json'*"--strict-mcp-config"*"--disable-slash-commands"*) ok "$eng row carries worker-settings, --strict-mcp-config, --disable-slash-commands" ;;
+    *"--strict-mcp-config"*|*"--disable-slash-commands"*) bad "$eng row must not carry --strict-mcp-config or --disable-slash-commands (playwright and skills stay available)" ;;
+    *'--settings $HOME/.claude/cfn-config/worker-settings.json |'*) ok "$eng row carries only the worker-settings --settings" ;;
     *) bad "$eng row lacks the worker flags: ${row:0:160}" ;;
   esac
-  OUT=$(TMUX_AGENTS_ENGINES_FILE="$WS_ENG" CFN_WORKER_SETTINGS_FILE="$WS_JSON" "$EXE" spawn "s-ws-$eng" --socket "$SOCK" \
+  OUT=$(CFN_TEST_MODE=1 TMUX_AGENTS_ENGINES_FILE="$WS_ENG" CFN_WORKER_SETTINGS_FILE="$WS_JSON" "$EXE" spawn "s-ws-$eng" --socket "$SOCK" \
     --engine "$eng" --cwd "$WS_CWD" --dry-run 2>&1) || true
   [ "$(printf '%s' "$OUT" | grep -o -- '--settings ' | wc -l | tr -d ' ')" = 1 ] \
     && ok "$eng: exactly one --settings reaches claude" || bad "$eng: --settings count != 1: ${OUT:0:300}"
@@ -107,7 +108,9 @@ for eng in claude-sub claude-haiku; do
   [ "$(ws_py "$js" 'd["skillOverrides"].get("cfn-megaplan")')" = '"off"' ] && ok "$eng: skillOverrides merged" || bad "$eng: skillOverrides missing"
   [ "$(ws_py "$js" 'any(r.startswith("Edit(") for r in d["permissions"]["deny"]) and any(r.startswith("Agent(") for r in d["permissions"]["deny"])')" = true ] \
     && ok "$eng: Edit deny rules kept next to the Agent deny list" || bad "$eng: deny rules not merged"
-  case "$OUT" in *"--strict-mcp-config"*"--disable-slash-commands"*) ok "$eng: launch has --strict-mcp-config and --disable-slash-commands" ;; *) bad "$eng: launch lacks the worker flags" ;; esac
+  case "$OUT" in *"--strict-mcp-config"*|*"--disable-slash-commands"*) bad "$eng: launch still carries --strict-mcp-config/--disable-slash-commands" ;; *) ok "$eng: launch drops --strict-mcp-config and --disable-slash-commands" ;; esac
+  [ "$(ws_py "$js" 'any(r.startswith("Edit(/") and r.endswith("/.claude/cfn-config/**)") for r in d["permissions"]["deny"])')" = true ] \
+    && ok "$eng: .claude/cfn-config is write-denied" || bad "$eng: cfn-config not write-denied"
 done
 RC=0; "$EXE" spawn s-ws-bad --socket "$SOCK" --engine claude-sub --args "--settings /tmp/other.json" --cwd "$WS_CWD" --dry-run >/dev/null 2>&1 || RC=$?
 [ "$RC" -ne 0 ] && ok "a foreign --settings is still refused" || bad "foreign --settings accepted"

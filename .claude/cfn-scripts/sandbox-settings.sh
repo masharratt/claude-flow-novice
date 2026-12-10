@@ -81,7 +81,8 @@ cfn_worker_settings_path(){
   local w="${1:-}" p
   p="${w/#\$HOME/$HOME}"
   [ "$p" = "$HOME/.claude/cfn-config/worker-settings.json" ] || return 1
-  p="${CFN_WORKER_SETTINGS_FILE:-$p}"   # tests point this at a worktree copy
+  # tests point this at a worktree copy; a lane's environment never can
+  [ "${CFN_TEST_MODE:-}" = 1 ] && p="${CFN_WORKER_SETTINGS_FILE:-$p}"
   [ -f "$p" ] || return 1
   cfn_sandbox_safe_path "$p" || return 1
   printf '%s\n' "$p"
@@ -94,15 +95,40 @@ cfn_sandbox_merge_worker(){
   python3 - "$1" "$2" <<'PY' || return 1
 import json, sys
 base, extra = json.loads(sys.argv[1]), json.load(open(sys.argv[2]))
-for k, v in extra.items():
-    if k == "permissions":
-        base.setdefault("permissions", {})["deny"] = base.get("permissions", {}).get("deny", []) + v.get("deny", [])
-    elif k not in base:
-        base[k] = v
+# Whitelist only: the file lives in the repo, so anything else (hooks, env,
+# apiKeyHelper) would let one lane plant behaviour for every later lane.
+for k in ("disableClaudeAiConnectors", "skillOverrides"):
+    if k in extra and k not in base:
+        base[k] = extra[k]
+deny = (extra.get("permissions") or {}).get("deny", [])
+if deny:
+    base.setdefault("permissions", {})["deny"] = base.get("permissions", {}).get("deny", []) + deny
 out = json.dumps(base, separators=(",", ":"))
 if "'" in out: sys.exit(1)
 print(out)
 PY
+}
+
+# cfn_worker_args_norm ARGS_STRING -> the string with the worker-settings words
+# removed (--settings $HOME/.claude/cfn-config/worker-settings.json and, from the
+# first rollout, --strict-mcp-config / --disable-slash-commands) when the row
+# runs claude directly. cfn-fleet compares a run dir's engines.env copy with the
+# shared registry through this, so copies made before the rollout still spawn.
+# Rows that merely start with another word (glm via zai-fence) are untouched.
+cfn_worker_args_norm(){
+  local -a w=() o=()
+  local i=0 n
+  read -r -a w <<< "${1:-}"
+  case "${w[0]:-}" in --model) ;; *) printf '%s\n' "${1:-}"; return 0 ;; esac
+  n=${#w[@]}
+  while [ "$i" -lt "$n" ]; do
+    case "${w[$i]}" in
+      --settings) if [ "${w[$((i+1))]:-}" = '$HOME/.claude/cfn-config/worker-settings.json' ]; then i=$((i+2)); continue; fi ;;
+      --strict-mcp-config|--disable-slash-commands) i=$((i+1)); continue ;;
+    esac
+    o+=("${w[$i]}"); i=$((i+1))
+  done
+  printf '%s\n' "${o[*]-}"
 }
 
 # cfn_worker_args_split ARGS... -> sets CFN_WORKER_ARGS (array, worker pair
