@@ -35,6 +35,12 @@
 #    CFN_MODEL_CHOICE=deny (default) | warn | off.
 #    CFN_MODEL_CHOICE_TYPES overrides the list (default "general-purpose claude").
 #    fork is exempt: it always runs on the parent model.
+#
+# 4. OPUS/FABLE JUSTIFICATION (warn by default). Sonnet is the default worker
+#    model when the brief follows ~/.claude/references/worker-brief.md. A spawn
+#    with model opus or fable must carry a line "Why opus: <reason>" (or
+#    "Why fable: ...") in its prompt. Missing line: warn via additionalContext.
+#    CFN_MODEL_JUSTIFY=warn (default) | deny | off.
 set -uo pipefail
 
 RAW=$(timeout 1 cat 2>/dev/null || true)
@@ -99,6 +105,22 @@ if [ -z "$AGENT_ID" ]; then
       SOURCE="inherits the chat model"
     else
       SOURCE="built-in default"
+    fi
+  fi
+  # Rule 4: opus/fable needs a "Why <model>:" line in the prompt.
+  JUSTIFY_MODE="${CFN_MODEL_JUSTIFY:-warn}"
+  MODEL_LC=$(printf '%s' "$MODEL" | tr '[:upper:]' '[:lower:]')
+  if [ "$JUSTIFY_MODE" != "off" ] && { [ "$MODEL_LC" = opus ] || [ "$MODEL_LC" = fable ]; }; then
+    JPROMPT=$(printf '%s' "$RAW" | jq -r '.tool_input.prompt // empty' 2>/dev/null || true)
+    if ! printf '%s\n' "$JPROMPT" | grep -Eq "^Why (opus|fable): "; then
+      JMSG="MODEL JUSTIFICATION MISSING: model ${MODEL_LC} requested but the prompt has no line starting 'Why ${MODEL_LC}: <reason>'. Sonnet is the default when the brief follows ~/.claude/references/worker-brief.md; use opus/fable only for planning, architecture, plan review or final review of risky changes, and say why. (rule 4 in cfn-spawn-depth-guard.sh; CFN_MODEL_JUSTIFY=${JUSTIFY_MODE})"
+      if [ "$JUSTIFY_MODE" = "deny" ]; then
+        printf '%s\n' "$JMSG" >&2
+        exit 2
+      fi
+      jq -nc --arg m "Helper '${DESC}' (${CHILD}): ${SOURCE}" --arg c "$JMSG" \
+        '{systemMessage: $m, hookSpecificOutput: {hookEventName: "PreToolUse", additionalContext: $c}}'
+      exit 0
     fi
   fi
   jq -nc --arg m "Helper '${DESC}' (${CHILD}): ${SOURCE}" '{systemMessage: $m}'
