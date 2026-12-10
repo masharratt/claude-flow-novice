@@ -6,6 +6,8 @@
 @host vps tag=vps ssh=vps
 @var desktop cfn {home}/projects/claude-flow-novice
 @var vps cfn {home}/Projects/claude-flow-novice-src
+@host vps_personal tag=vpsp ssh=vps_personal
+@var vps_personal cfn {home}/Projects/claude-flow-novice-src
 # --- managed CFN dead-man watcher ---
 cfn-schedule-deadman	desktop	cron	*/5 * * * *	{home}/.claude/skills/cfn-schedule/cli/cfn-schedule deadman --quiet	michael/s/cfn-fixer	auto	stamp	managed=1
 # --- watch-only desktop cron jobs (managed=0) ---
@@ -28,6 +30,7 @@ work-restore	desktop	service	-	{home}/.local/bin/work restore	michael/me	-	exemp
 # --- weekly harness audit, mailed to the CFN master (managed=0: not installed by this row) ---
 cfn-harness-audit	desktop	cron	0 7 * * 1	bash {cfn}/.claude/skills/cfn-harness-audit/weekly.sh >/dev/null 2>&1	michael/s/cfn-fixer	8d	none:report is the mail to the CFN master	managed=0
 cfn-harness-audit-vps	vps	cron	0 7 * * 1	bash {cfn}/.claude/skills/cfn-harness-audit/weekly.sh >/dev/null 2>&1	michael/s/cfn-fixer	8d	none:report is the mail to the CFN master	managed=0
+cfn-harness-audit-vpsp	vps_personal	cron	0 7 * * 1	bash {cfn}/.claude/skills/cfn-harness-audit/weekly.sh >/dev/null 2>&1	michael/s/cfn-fixer	8d	none:report is the mail to the CFN master	managed=0
 # --- external off-machine jobs ---
 nsc-tmo	fly	external	-	fly app nsc-tmo-cron	michael/me	-	none:runs on Fly, logs via fly logs	-
 cfn-agent-status-check	desktop	cron	*/5 * * * *	bash $HOME/.claude/skills/cfn-agent-status/cli/cfn-agent-status check >/dev/null 2>&1  # cfn-agent-status stuck sweep	michael/s/cfn-fixer	-	none:no heartbeat file yet	managed=0;key=cfn-agent-status
