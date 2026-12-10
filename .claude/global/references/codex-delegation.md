@@ -37,10 +37,14 @@ Never delegate: planning, decisions, anything touching credentials.
 
 ## Which model, and at what effort
 
-Three models, split by task shape (user, 2026-09-03: "when using codex, use luna max for
+Use only these four slugs (user, 2026-12-09): `gpt-6.2-astra`, `gpt-6.2-sol`,
+`gpt-6.1-terra`, `gpt-6-luna`. Anything else (`gpt-5.5-codex`, `gpt-6.2-terra`, older
+`gpt-6-sol`) was refused on 2026-12-09 with "not supported when using Codex with a ChatGPT
+account". Fleet and tmux lane start scripts must pass one of these four.
+
+Each has a role, split by task shape (user, 2026-09-03: "when using codex, use luna max for
 most requests, sol high for problem solving"). Live slugs per `~/.codex/models_cache.json`
 (checked 2026-11-17, codex-cli 0.170.0): `gpt-6-luna`, `gpt-6.2-sol`, `gpt-6.2-astra`, `gpt-6.1-terra`.
-Older `gpt-6-sol`, `gpt-6.1-sol` and `gpt-6-astra` still resolve; prefer the 6.2 slugs.
 Both 6.2 slugs answered a live `codex exec` on the ChatGPT subscription 2026-11-17.
 
 - **Most requests: `gpt-6-luna` at `model_reasoning_effort: "max"`.** Read-heavy sweeps,
@@ -51,6 +55,22 @@ Both 6.2 slugs answered a live `codex exec` on the ChatGPT subscription 2026-11-
   coding and checks where Codex is wanted but luna max is more than the job needs; the
   Codex counterpart of a `sonnet` subagent. Its effort defaults to `low` (ladder low to
   `ultra`), so always set `model_reasoning_effort`. Live-tested 2026-11-18.
+- **Complex tasks: `gpt-6.2-astra` (user, 2026-12-09).** Planning and carrying out a
+  complex, changing project, or an open-ended problem that needs trade-offs weighed and
+  assumptions tested. Use `medium` for complex projects, `xhigh` for open-ended problems.
+
+OpenAI's own guide (pasted by the user, 2026-12-09; "Extra high" is `xhigh`):
+
+| Model and effort | Fits |
+| --- | --- |
+| `gpt-6-luna` low | Small edits and field extraction when the expected result is clear |
+| `gpt-6-luna` xhigh | Finding updates across apps, prioritising follow-ups, problems with clear constraints |
+| `gpt-6.1-terra` medium | Desktop apps, record updates, focused fixes you can verify |
+| `gpt-6.2-sol` medium | Bugs and features in an existing codebase, drafting documents for review |
+| `gpt-6.2-sol` xhigh | Multistep tasks that need testing and revision along the way |
+| `gpt-6.2-astra` low | Turning a clear brief into polished, ready-to-use work |
+| `gpt-6.2-astra` medium | Planning and carrying out complex projects, adjusting as new information comes in |
+| `gpt-6.2-astra` xhigh | Open-ended problems that need trade-offs weighed and assumptions tested |
 
 Set both fields on every call. Both gpt-6 models default to `medium` and support the full
 ladder (low, medium, high, xhigh, max per the cache file), so leaving effort unset
@@ -75,7 +95,8 @@ header (measured 2026-09-02).
 Measured 2026-09-04.
 
 **The raw platform API does not take `max`.** `/v1/chat/completions` rejects
-`reasoning_effort: "max"` on `gpt-5.6-luna` with `unsupported_value` ("Supported values are:
+`reasoning_effort: "max"` (measured 2026-09 on the older `gpt-5.6-luna`, not re-checked on
+`gpt-6-luna`) with `unsupported_value` ("Supported values are:
 'none', 'low', 'medium', 'high', and 'xhigh'"). Codex's `max` maps to `xhigh` on the raw
 API.
 

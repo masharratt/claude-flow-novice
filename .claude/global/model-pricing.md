@@ -35,6 +35,11 @@ All prices in USD per 1M tokens unless noted otherwise.
 
 ## OpenAI
 
+Codex CLI work runs on the ChatGPT subscription, not per-token billing. Its model slugs are
+`gpt-6.2-astra`, `gpt-6.2-sol`, `gpt-6.1-terra` and `gpt-6-luna` only; roles and efforts are in
+`references/codex-delegation.md`. The table below is raw-API pricing and has not been updated
+for the gpt-6 models.
+
 ### Current Generation (GPT-5.x / o-series)
 
 | Model ID | Display Name | Input | Output | Cached Input | Notes |
