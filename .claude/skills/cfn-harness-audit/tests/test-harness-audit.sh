@@ -68,7 +68,22 @@ PATH_NO_RTK=$(CFN_DRIFT_RTK_BIN=rtk-absent-xyz drift); check_has "rtk wired but 
 printf '#!/bin/sh\n' > "$BIN/rtk"; chmod +x "$BIN/rtk"
 out=$(drift); check_has "rtk on PATH clears it" "$out" "missing=[]"
 settings '["bash $HOME/.claude/hooks/ok.sh","bash $HOME/.claude/hooks/ok.sh"]'
-check_has "duplicate wiring is unexpected" "$(drift)" "unexpected=[hook-duplicate:$H/.claude/hooks/ok.sh]"
+check_has "same command twice in one event+matcher is unexpected" "$(drift)" "unexpected=[hook-duplicate:PreToolUse:$H/.claude/hooks/ok.sh]"
+jq -n '{hooks:{PreToolUse:[{matcher:"Bash",hooks:[{type:"command",command:"bash $HOME/.claude/hooks/ok.sh"}]},{matcher:"Edit",hooks:[{type:"command",command:"bash $HOME/.claude/hooks/ok.sh"}]}],PostToolUse:[{hooks:[{type:"command",command:"bash $HOME/.claude/hooks/ok.sh"}]}]}}' > "$H/.claude/settings.json"
+check_has "same hook across events and matchers is not a duplicate" "$(drift)" "unexpected=[]"
+jq -n '{hooks:{PreToolUse:[{matcher:"Bash",hooks:[{type:"command",command:"bash $HOME/.claude/hooks/ok.sh"},{type:"command",command:"bash $HOME/.claude/hooks/ok.sh"}]}]}}' > "$H/.claude/settings.json"
+check_has "duplicate within a matcher names it" "$(drift)" "hook-duplicate:PreToolUse[Bash]:$H/.claude/hooks/ok.sh"
+settings '["/usr/bin/env bash $HOME/.claude/hooks/gone.sh","/bin/bash -c \"$HOME/.claude/hooks/gone2.sh\"","bash $HOME/.claude/hooks/ok.sh"]'
+out=$(drift)
+check_has "env wrapper: the script path is checked" "$out" "hook-missing:$H/.claude/hooks/gone.sh"
+check_has "bash wrapper: the script path is checked" "$out" "hook-missing:$H/.claude/hooks/gone2.sh"
+check_has "wrapper itself is not reported" "$out" "missing=[hook-missing:$H/.claude/hooks/gone.sh,hook-missing:$H/.claude/hooks/gone2.sh]"
+settings '["bash $HOME/.claude/hooks/rtk-rewrite.sh"]'
+mkdir -p "$H/.local/bin" "$H/.cargo/bin"; printf '#!/bin/sh\n' > "$H/.local/bin/rtk-x"; chmod +x "$H/.local/bin/rtk-x"
+check_has "rtk under ~/.local/bin counts" "$(CFN_DRIFT_RTK_BIN=rtk-x drift)" "missing=[]"
+rm "$H/.local/bin/rtk-x"; printf '#!/bin/sh\n' > "$H/.cargo/bin/rtk-y"; chmod +x "$H/.cargo/bin/rtk-y"
+check_has "rtk under ~/.cargo/bin counts" "$(CFN_DRIFT_RTK_BIN=rtk-y drift)" "missing=[]"
+rm -f "$BIN/rtk"; settings '["bash $HOME/.claude/hooks/ok.sh"]'
 settings '["bash $HOME/.claude/hooks/ok.sh"]'
 ( cd "$REPO" && echo b >> CLAUDE.md && git commit -qam two && git push -q origin main && git reset -q --hard HEAD~1 ) >/dev/null 2>&1
 out=$(drift); check_has "checkout behind origin/main" "$out" "checkout-behind-origin:1"
@@ -80,6 +95,22 @@ echo '{broken' > "$H/.claude/settings.json"
 drift >/dev/null; check_eq "unreadable settings exits 2" "$?" "2"
 rm "$H/.claude/settings.json"
 drift >/dev/null; check_eq "absent settings exits 2" "$?" "2"
+settings '["bash $HOME/.claude/hooks/ok.sh"]'
+
+echo "== drift.sh: repo resolution, fetch failure"
+REAL_ROOT=$(cd -P "$SKILL/../../.." && pwd -P)
+mkdir -p "$H/.claude/skills"; ln -s "$SKILL" "$H/.claude/skills/cfn-harness-audit"
+check_eq "symlinked skill path resolves to the real repo root" "$(HOME="$H" bash "$H/.claude/skills/cfn-harness-audit/drift.sh" --print-repo 2>&1)" "$REAL_ROOT"
+mkdir -p "$H/Projects"; ln -s "$REPO" "$H/Projects/claude-flow-novice-src"
+check_eq "bash -s (no BASH_SOURCE): falls back to ~/Projects/claude-flow-novice-src" "$(HOME="$H" bash -s -- --print-repo < "$DRIFT" 2>&1)" "$H/Projects/claude-flow-novice-src"
+out=$(HOME="$H" PATH="$BIN:$PATH" bash -s < "$DRIFT" 2>&1); check_has "bash -s run checks the fallback repo" "$out" "missing=[]"
+unlink "$H/Projects/claude-flow-novice-src"; mkdir -p "$H/projects"; ln -s "$REPO" "$H/projects/claude-flow-novice"
+check_eq "bash -s: second fallback ~/projects/claude-flow-novice" "$(HOME="$H" bash -s -- --print-repo < "$DRIFT" 2>&1)" "$H/projects/claude-flow-novice"
+unlink "$H/projects/claude-flow-novice"
+out=$(HOME="$H" bash -s -- --print-repo < "$DRIFT" 2>&1); rc=$?
+check_has "bash -s with no repo anywhere says so, never /" "$out" "no-repo"
+BAD="$TMP/badrepo"; git init -q "$BAD"; git -C "$BAD" remote add origin "$TMP/does-not-exist.git"
+out=$(HOME="$H" PATH="$BIN:$PATH" bash "$DRIFT" --repo "$BAD" 2>&1); check_has "failing fetch is reported" "$out" "fetch-failed"
 
 echo "== weekly.sh mails the report"
 cat > "$BIN/mailbox.sh" <<EOF
@@ -90,6 +121,19 @@ chmod +x "$BIN/mailbox.sh"
 settings '["bash $HOME/.claude/hooks/ok.sh"]'
 HOME="$H" CFN_AUDIT_ROOT="$R" CFN_AUDIT_MAILBOX="$BIN/mailbox.sh" CFN_AUDIT_TO=michael/s/test-master CFN_AUDIT_REPO="$REPO" bash "$WEEKLY" >/dev/null 2>&1
 check_has "weekly sends to the master" "$(cat "$TMP/mail.log" 2>/dev/null)" "[michael/s/test-master]"
+cat > "$BIN/mailbox.sh" <<EOF
+#!/usr/bin/env bash
+if [ "\$1" = whoami ]; then printf 'owner=michael\nsession=installer\naddress=michael/s/installer\n'; exit 0; fi
+printf 'MAIL' >> "$TMP/mail.log"; for a in "\$@"; do printf ' [%s]' "\${a:0:40}" >> "$TMP/mail.log"; done; echo >> "$TMP/mail.log"
+EOF
+CFG="$TMP/cfg"; : > "$TMP/mail.log"
+HOME="$H" CFN_AUDIT_CONFIG="$CFG" CFN_AUDIT_ROOT="$R" CFN_AUDIT_MAILBOX="$BIN/mailbox.sh" CFN_AUDIT_REPO="$REPO" bash "$WEEKLY" --set-recipient >/dev/null 2>&1
+check_eq "--set-recipient stores the whoami address" "$(cat "$CFG" 2>/dev/null)" "michael/s/installer"
+HOME="$H" CFN_AUDIT_CONFIG="$CFG" CFN_AUDIT_ROOT="$R" CFN_AUDIT_MAILBOX="$BIN/mailbox.sh" CFN_AUDIT_REPO="$REPO" bash "$WEEKLY" >/dev/null 2>&1
+check_has "weekly defaults to the installer's address" "$(cat "$TMP/mail.log")" "[michael/s/installer]"
+: > "$TMP/mail.log"
+HOME="$H" CFN_AUDIT_TO=michael/s/override CFN_AUDIT_CONFIG="$CFG" CFN_AUDIT_ROOT="$R" CFN_AUDIT_MAILBOX="$BIN/mailbox.sh" CFN_AUDIT_REPO="$REPO" bash "$WEEKLY" >/dev/null 2>&1
+check_has "CFN_AUDIT_TO wins over the stored address" "$(cat "$TMP/mail.log")" "[michael/s/override]"
 
 echo
 echo "cfn-harness-audit: $PASS passed, $FAIL failed"
