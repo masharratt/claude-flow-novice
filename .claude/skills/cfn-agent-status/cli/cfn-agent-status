@@ -93,7 +93,7 @@ pane_alive() {
 }
 
 cmd_check() {
-  local limit="$AS_STUCK_AFTER_MIN" f now st upd pane sock eng sess cwd
+  local limit="$AS_STUCK_AFTER_MIN" f now st since detail upd pane sock eng sess cwd
   while [ $# -gt 0 ]; do
     case "$1" in
       --stuck-after) [ $# -ge 2 ] && [[ "$2" =~ ^[0-9]+$ ]] || usage; limit="$2"; shift 2 ;;
@@ -104,7 +104,7 @@ cmd_check() {
   # shellcheck disable=SC2154,SC2034  # fields come from the eval below; AS_FALLBACK_OWNER is read by as_owner
   for f in "$AS_DIR"/*.json; do
     [ -f "$f" ] || continue
-    eval "$(jq -r '@sh "sess=\(.session) eng=\(.engine) st=\(.state) upd=\(.updated_epoch // 0) cwd=\(.cwd // "")
+    eval "$(jq -r '@sh "sess=\(.session) since=\(.since_epoch // 0) detail=\(.detail // "") eng=\(.engine) st=\(.state) upd=\(.updated_epoch // 0) cwd=\(.cwd // "")
       sock=\(.tmux.socket // "") pane=\(.tmux.pane // "") owner=\(.owner // "") osrc=\(.owner_source // "")
       task=\(.task_id // "")"' "$f" 2>/dev/null)" || continue
     [ "$st" != ended ] || continue
@@ -118,6 +118,10 @@ cmd_check() {
     if [ "$st" = working ] && [ $((now - upd)) -ge $((limit * 60)) ]; then
       as_transition "$eng" "$sess" stuck "no hook event for $(( (now - upd) / 60 )) min" "$cwd"
       echo "$sess: stuck (quiet $(( (now - upd) / 60 )) min)"
+    fi
+    if { [ "$st" = done ] || [ "$st" = waiting ]; } && [ "$since" -gt 0 ] && [ $((now - since)) -ge $((AS_NUDGE_AFTER_MIN * 60)) ]; then
+      as_nudge "$f" "$sess" "$st" "$since" "$owner" "$detail" "$now"
+      echo "$sess: $st for $(( (now - since) / 60 )) min (nudge)"
     fi
   done
   return 0

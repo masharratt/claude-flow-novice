@@ -259,6 +259,23 @@ check_eq "31 min quiet -> stuck" "$(field lane-s .state)" "stuck"
 check_has "stuck-by-silence detail" "$(field lane-s .detail)" "no hook event for"
 check_eq "check mailed ended + 2 stuck" "$(lane_mails)" "$((before + 3))"
 
+echo "== check: done/waiting lanes nudged once after 30 min"
+NOW=$((NOW + 100))
+run_hook "$H_CLAUDE" '{"hook_event_name":"UserPromptSubmit","session_id":"n1","cwd":"/tmp"}' MAILBOX_SESSION=lane-n1 CFN_LANE_OWNER=boss
+run_hook "$H_CLAUDE" '{"hook_event_name":"Stop","session_id":"n1","cwd":"/tmp","last_assistant_message":"DONE all merged"}' MAILBOX_SESSION=lane-n1 CFN_LANE_OWNER=boss
+run_hook "$H_CLAUDE" '{"hook_event_name":"UserPromptSubmit","session_id":"n2","cwd":"/tmp"}' MAILBOX_SESSION=lane-n2 CFN_LANE_OWNER=boss
+run_hook "$H_CLAUDE" '{"hook_event_name":"Stop","session_id":"n2","cwd":"/tmp","last_assistant_message":"Prepared two options.\nWhich database should I use?"}' MAILBOX_SESSION=lane-n2 CFN_LANE_OWNER=boss
+nudges() { grep -E "session=$1 " "$MAIL_LOG" 2>/dev/null | grep -c "$2" || true; }
+CFN_AGENT_STATUS_NOW=$((NOW + 600)) bash "$CLI" check >/dev/null 2>&1
+check_eq "10 min old done lane: no nudge" "$(nudges lane-n1 'close it')" "0"
+CFN_AGENT_STATUS_NOW=$((NOW + 1900)) bash "$CLI" check >/dev/null 2>&1
+check_eq "done lane nudged once" "$(nudges lane-n1 'close it')" "1"
+check_eq "waiting lane nudged once" "$(nudges lane-n2 'answer it')" "1"
+check_has "waiting nudge carries the question" "$(grep 'session=lane-n2 ' "$MAIL_LOG" | grep 'answer it')" "Which database should I use?"
+CFN_AGENT_STATUS_NOW=$((NOW + 4000)) bash "$CLI" check >/dev/null 2>&1
+check_eq "second sweep does not nudge the done lane again" "$(nudges lane-n1 'close it')" "1"
+check_eq "second sweep does not nudge the waiting lane again" "$(nudges lane-n2 'answer it')" "1"
+
 echo "== events rotation, hook budget"
 head -c 400 /dev/zero | tr '\0' x > "$SD/events.jsonl"
 run_hook "$H_CLAUDE" '{"hook_event_name":"UserPromptSubmit","session_id":"s8","cwd":"/tmp"}' MAILBOX_SESSION=lane-r CFN_LANE_OWNER=boss CFN_AGENT_STATUS_EVENTS_MAX_BYTES=100

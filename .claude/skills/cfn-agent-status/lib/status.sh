@@ -24,6 +24,7 @@ as_policy_load() {
   AS_HANDOFF_RE='(^|/)[^/]*[Hh][Aa][Nn][Dd][Oo][Ff][Ff][^/]*$'
   AS_ERROR_RE='^[[:space:]]*(API Error|Error: (API|usage|rate)|Claude AI usage limit|usage limit reached|Request was aborted|Content filter|content_filter|overloaded_error)'
   AS_STUCK_AFTER_MIN=30
+  AS_NUDGE_AFTER_MIN=30
   AS_FLAP_SECS=60
   AS_FALLBACK_OWNER=""
   AS_EVENTS_MAX_BYTES=5242880
@@ -37,6 +38,7 @@ as_policy_load() {
         DONE_RE) AS_DONE_RE="$v" ;;
         HANDOFF_RE) AS_HANDOFF_RE="$v" ;;
         ERROR_RE) AS_ERROR_RE="$v" ;;
+        NUDGE_AFTER_MIN) [[ "$v" =~ ^[0-9]+$ ]] && AS_NUDGE_AFTER_MIN="$v" ;;
         STUCK_AFTER_MIN) [[ "$v" =~ ^[0-9]+$ ]] && AS_STUCK_AFTER_MIN="$v" ;;
         FLAP_SECS) [[ "$v" =~ ^[0-9]+$ ]] && AS_FLAP_SECS="$v" ;;
         FALLBACK_OWNER) AS_FALLBACK_OWNER="$v" ;;
@@ -283,6 +285,24 @@ as_transition() {
     local tb; tb=$(as_tasks_bin)
     [ -f "$tb" ] && as_bg bash "$tb" evidence "$task" "agent_state=$state"
   fi
+  return 0
+}
+
+# as_nudge FILE SESSION STATE SINCE_EPOCH OWNER DETAIL NOW: one mail per (state, seq) asking
+# the owner to close a done lane or answer a waiting one; nudged_seq in the record dedupes.
+as_nudge() {
+  local f="$1" s="$2" st="$3" since="$4" owner="$5" detail="$6" now="$7" seq ns addr kind body tmp
+  seq=$(jq -r '.seq // 0' "$f" 2>/dev/null); ns=$(jq -r '.nudged_seq // -1' "$f" 2>/dev/null)
+  [ "$seq" = "$ns" ] && return 0
+  addr=$(as_mail_addr "$owner"); [ -n "$addr" ] || return 0
+  if [ "$st" = waiting ]; then
+    kind=ask; body=$(printf 'lane %s has waited %s min: answer it\nquestion: %s' "$s" $(( (now - since) / 60 )) "$detail")
+  else
+    kind=fyi; body=$(printf 'lane %s has been done for %s min: close it\ndetail: %s' "$s" $(( (now - since) / 60 )) "$detail")
+  fi
+  tmp="$f.tmp.$$"
+  jq --argjson q "$seq" '.nudged_seq = $q' "$f" > "$tmp" 2>/dev/null && mv -f "$tmp" "$f" || { rm -f "$tmp"; return 0; }
+  as_bg as_send_mail "$s" "$addr" "$kind" "$body"
   return 0
 }
 
