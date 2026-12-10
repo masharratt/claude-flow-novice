@@ -3,7 +3,7 @@
 
 # State Machines
 
-**Last Updated:** 2026-12-09 wiki sync
+**Last Updated:** 2026-12-10 wiki sync
 
 ## Table of Contents
 
