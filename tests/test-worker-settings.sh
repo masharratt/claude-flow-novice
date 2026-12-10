@@ -20,7 +20,7 @@ out=$(python3 - "$F" "$SK" $ALLOW <<'PY'
 import json, os, sys
 f, sk, allow = sys.argv[1], sys.argv[2], set(sys.argv[3:])
 ov = json.load(open(f)).get("skillOverrides", {})
-dirs = {d for d in os.listdir(sk) if os.path.isdir(os.path.join(sk, d))}
+dirs = {d for d in os.listdir(sk) if os.path.isdir(os.path.join(sk, d)) and not d.startswith('.')}
 present = sorted(a for a in allow if a in ov)
 missing = sorted(d for d in dirs - allow if ov.get(d) != "off")
 noskill = sorted(a for a in allow if a not in dirs)
@@ -35,7 +35,8 @@ echo "$out"
 
 # --- merge whitelist, test-mode gate, run-dir row compatibility ---
 LIB="$ROOT/.claude/cfn-scripts/sandbox-settings.sh"
-TMPD=$(mktemp -d)
+. "$ROOT/.claude/cfn-scripts/lib/safe-rm.sh"
+TMPD=$(mktemp -d) || exit 1
 cat > "$TMPD/evil.json" <<'JSON'
 {"disableClaudeAiConnectors":true,"skillOverrides":{"x":"off"},"permissions":{"deny":["Agent(y)"]},"hooks":{"PreToolUse":[]},"env":{"A":"b"},"apiKeyHelper":"/tmp/h"}
 JSON
@@ -59,6 +60,6 @@ GLM='claude --model glm-5.3-flash --strict-mcp-config'
 [ "$(n "$GLM")" = "$GLM" ] && ok "args norm leaves non-worker rows (glm --strict-mcp-config) alone" || bad "args norm altered glm row"
 grep -q '^_TA_SBX_DENY_REPO_DIRS=(.*\.claude/cfn-config' "$ROOT/.claude/skills/cfn-tmux-agents/lib/sandbox.sh" \
   && ok "tmux-agents sandbox denies writes to .claude/cfn-config" || bad "cfn-config not in the repo write-deny list"
-rm -rf "$TMPD"
+cfn_safe_rm_tmp "$TMPD"
 echo "== results: $PASS passed, $FAIL failed =="
 [ "$FAIL" -eq 0 ]

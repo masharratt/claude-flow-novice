@@ -5,12 +5,13 @@
 set -u
 HERE="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 HOOK="$HERE/.claude/hooks/cfn-shell-status.sh"
-WORK="$(mktemp -d /tmp/cfn-shell-status-test.XXXXXX)"
+. "$HERE/.claude/cfn-scripts/lib/safe-rm.sh"
+WORK="$(mktemp -d /tmp/cfn-shell-status-test.XXXXXX)" || exit 1
 export CFN_SHELL_WATCH_DIR="$WORK/watch"
 SID="stat$$"
 PASS=0; FAIL=0
 PIDS=()
-cleanup(){ for p in "${PIDS[@]:-}"; do [ -n "$p" ] && kill "$p" 2>/dev/null; done; rm -rf "$WORK"; }
+cleanup(){ for p in "${PIDS[@]:-}"; do [ -n "$p" ] && kill "$p" 2>/dev/null; done; cfn_safe_rm_tmp "$WORK"; }
 trap cleanup EXIT
 ok(){ PASS=$((PASS+1)); echo "  ok: $1"; }
 no(){ FAIL=$((FAIL+1)); echo "FAIL: $1"; }

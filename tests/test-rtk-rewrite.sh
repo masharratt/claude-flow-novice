@@ -4,8 +4,9 @@
 set -u
 HERE="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 HOOK="$HERE/.claude/hooks/rtk-rewrite.sh"
-WORK="$(mktemp -d /tmp/rtk-rewrite-test.XXXXXX)"
-trap 'rm -rf "$WORK"' EXIT
+. "$HERE/.claude/cfn-scripts/lib/safe-rm.sh"
+WORK="$(mktemp -d /tmp/rtk-rewrite-test.XXXXXX)" || exit 1
+trap 'cfn_safe_rm_tmp "$WORK"' EXIT
 PASS=0; FAIL=0
 ok(){ PASS=$((PASS+1)); echo "  ok: $1"; }
 no(){ FAIL=$((FAIL+1)); echo "FAIL: $1"; }

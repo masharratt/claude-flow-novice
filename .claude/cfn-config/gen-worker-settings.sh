@@ -10,7 +10,7 @@ ALLOW="cfn-mailbox cfn-tmux-agents cfn-vps decision-log cfn-tasks cfn-agent-stat
 NEW=$(python3 - "$SKILLS" $ALLOW <<'PY'
 import json, os, sys
 sk, allow = sys.argv[1], set(sys.argv[2:])
-dirs = sorted(d for d in os.listdir(sk) if os.path.isdir(os.path.join(sk, d)) and d not in allow)
+dirs = sorted(d for d in os.listdir(sk) if os.path.isdir(os.path.join(sk, d)) and not d.startswith('.') and d not in allow)
 # Workers are leaves: hide rarely used agent types from the Agent listing
 # (measured 2026-12-10: -1.9K tokens on a haiku first turn).
 deny = ["accessibility-advocate-persona", "agent-builder", "agent-creation-guide", "code-standards-reviewer", "data-engineer", "fly-io-specialist", "mobile-dev", "rust-developer", "tdd-london-unit-swarm", "video-ui-analyst", "windows-mcp-tester", "strategic-alignment-reviewer", "statusline-setup", "claude-code-guide", "interaction-tester", "docker-specialist"]

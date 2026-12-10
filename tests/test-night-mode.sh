@@ -31,6 +31,7 @@ SETTINGS_FILE="$CFN_NIGHT_SETTINGS"
 PASS=0; FAIL=0
 ok(){ echo "PASS: $1"; PASS=$((PASS+1)); }
 no(){ echo "FAIL: $1"; FAIL=$((FAIL+1)); }
+. "$ROOT/.claude/cfn-scripts/lib/safe-rm.sh"
 cleanup(){ rm -rf "$TMP"; }
 trap cleanup EXIT
 
@@ -206,7 +207,7 @@ IN_UPS=$(bash "$INJECT" <<<"$UPS_PAYLOAD" 2>&1)
 { [ -z "$IN_SS" ] && [ -z "$IN_UPS" ]; } \
   && ok "inject: flag off + no marker -> both events silent" || no "inject dual-off (ss=$IN_SS ups=$IN_UPS)"
 
-rm -rf "$XDG_CACHE_HOME"
+cfn_safe_rm_tmp "$XDG_CACHE_HOME"
 printf '%s\n' "$(date -u +%Y-%m-%dT%H:%M:%SZ)" > "$PENDING"
 MK_SS=$(bash "$INJECT" <<<"$SS_PAYLOAD" 2>&1)
 MK_UPS=$(bash "$INJECT" <<<"$UPS_PAYLOAD" 2>/dev/null)
@@ -221,7 +222,7 @@ MK_UPS2=$(bash "$INJECT" <<<"$UPS_PAYLOAD" 2>/dev/null)
 rm -f "$PENDING"
 
 # once-per-session: UPS reminder speaks on the first prompt only
-rm -rf "$XDG_CACHE_HOME"
+cfn_safe_rm_tmp "$XDG_CACHE_HOME"
 bash "$NM" on >/dev/null 2>&1
 ONCE1=$(bash "$INJECT" <<<"$UPS_PAYLOAD" 2>/dev/null)
 ONCE2=$(bash "$INJECT" <<<"$UPS_PAYLOAD" 2>/dev/null)
@@ -242,7 +243,7 @@ DAY2B=$(bash "$INJECT" <<<"$UPS_PAYLOAD" 2>/dev/null)
 [ -z "$DAY2B" ] && ok "day 2 second prompt silent" || no "day2 repeat spoke"
 bash "$NM" off >/dev/null 2>&1
 # review reminder seen earlier must not silence a later night-mode reminder
-rm -rf "$XDG_CACHE_HOME"
+cfn_safe_rm_tmp "$XDG_CACHE_HOME"
 printf '%s\n' "2099-02-01T00:00:00Z" > "$PENDING"
 REV1=$(bash "$INJECT" <<<"$UPS_PAYLOAD" 2>/dev/null)
 rm -f "$PENDING"
@@ -538,7 +539,7 @@ grep -q "night-mode-push-allow" "$TMP/ask6.err" && ! grep -q "NEVER git push" "$
 SKILL_MD="$ROOT/.claude/skills/cfn-night-mode/SKILL.md"
 grep -q "night-mode-push-allow" "$SKILL_MD" && ! grep -qiE "NEVER (git )?push" "$SKILL_MD" \
   && ok "SKILL.md: push rule names the allowlist" || no "SKILL.md push rule not updated"
-rm -rf "$XDG_CACHE_HOME"
+cfn_safe_rm_tmp "$XDG_CACHE_HOME"
 UP6=$(bash "$INJECT" <<<"$UPS_PAYLOAD" 2>/dev/null)
 echo "$UP6" | grep -q "night-mode-push-allow" && ! echo "$UP6" | grep -qi "never push" \
   && ok "per-turn reminder: push rule names the allowlist" || no "inject reminder ($UP6)"

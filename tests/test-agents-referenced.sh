@@ -12,7 +12,7 @@ profiles=$(find .claude/agents -name '*.md' -print0 2>/dev/null \
 
 used=$(grep -rhoE --include='*.md' --include='*.sh' --include='*.json' --include='*.ts' --include='*.js' --include='*.py' \
   "subagent_type[\"']?[[:space:]]*[=:][[:space:]]*[\"'][A-Za-z0-9_-]+[\"']" \
-  .claude/skills .claude/hooks .claude/commands 2>/dev/null \
+  --exclude-dir=tests .claude/skills .claude/hooks .claude/commands 2>/dev/null \
   | sed -E "s/.*[\"']([A-Za-z0-9_-]+)[\"']\$/\1/" | sort -u)
 
 pop=$(printf '%s\n' "$used" | grep -c .)

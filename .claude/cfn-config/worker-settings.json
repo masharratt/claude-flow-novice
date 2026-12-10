@@ -23,9 +23,11 @@
     "cfn-folders": "off",
     "cfn-goap-builder": "off",
     "cfn-goap-plan": "off",
+    "cfn-harness-audit": "off",
     "cfn-knowledge-base": "off",
     "cfn-knowledge-plan": "off",
     "cfn-loop-orchestration-v2": "off",
+    "cfn-mailbox-listener": "off",
     "cfn-megaplan": "off",
     "cfn-megaplan-fast": "off",
     "cfn-megaplan-lite": "off",
@@ -56,8 +58,11 @@
     "codex-exec": "off",
     "commit": "off",
     "glm-video-ingest": "off",
+    "mdtwii-status": "off",
+    "nitpicky": "off",
     "prompt-optimizer": "off",
-    "supabase-schema-sync": "off"
+    "supabase-schema-sync": "off",
+    "synced": "off"
   },
   "permissions": {
     "deny": [

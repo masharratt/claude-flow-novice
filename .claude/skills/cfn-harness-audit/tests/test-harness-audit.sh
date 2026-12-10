@@ -4,7 +4,8 @@ set -uo pipefail
 SKILL="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd -P)"
 AUDIT="$SKILL/audit.py"; DRIFT="$SKILL/drift.sh"; WEEKLY="$SKILL/weekly.sh"
 TMP=$(mktemp -d "${TMPDIR:-/tmp}/harness-audit.XXXXXX") || exit 1
-trap 'rm -rf -- "$TMP"' EXIT
+. "$SKILL/../../cfn-scripts/lib/safe-rm.sh"
+trap 'cfn_safe_rm_tmp "$TMP"' EXIT
 PASS=0 FAIL=0
 pass() { PASS=$((PASS + 1)); echo "  ok   $1"; }
 fail() { FAIL=$((FAIL + 1)); echo "  FAIL $1"; [ -n "${2:-}" ] && echo "       $2"; }

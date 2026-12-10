@@ -21,4 +21,4 @@ bash $S/weekly.sh --set-recipient  # run once from the installing session: store
 - Weekly Monday 07:00 rows (desktop, vps) live in `.claude/cfn-schedule/desk.tsv`; not installed by this skill.
 
 ## Test
-`bash .claude/skills/cfn-harness-audit/tests/test-harness-audit.sh`
+`bash $HOME/.claude/skills/cfn-harness-audit/tests/test-harness-audit.sh`
