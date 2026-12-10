@@ -33,7 +33,6 @@ This is your practical guide to creating, customizing, and maintaining AI agents
 
 ### New Agent Structure Documentation
 - [CFN Dev Team README.md](./README.md) - Comprehensive guide to our 23 production agents
-- [agent-builder.md](./developers/agent-builder.md) - Specialized agent for creating new agents
 - [Agent Directory Structure](./README.md#directory-structure) - Detailed overview of agent categories
 
 ### Agent Discovery Patterns

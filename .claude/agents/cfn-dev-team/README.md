@@ -18,7 +18,6 @@ The CFN (Claude Flow Novice) development team comprises 23 production agents org
   - `backend-dev`: Backend system design and implementation
   - `researcher`: Technical research and solution exploration
   - `architect`: System design and architectural planning
-  - `agent-builder`: Agent template and workflow design
 
 ### Reviewers
 - **Purpose**: Quality assurance and code validation
@@ -199,7 +198,7 @@ worktree_3/main$ ./scripts/docker/run-in-worktree.sh up -d
 
 ### Process
 
-1. Use `agent-builder` for initial template creation
+1. Copy an existing profile as the template
 2. Follow agent template structure
 3. Validate against CFN Loop coordination patterns
 4. Submit for team review

@@ -33,3 +33,17 @@ if [ "${#missing[@]}" -gt 0 ]; then
   echo "FAIL missing=[${missing[*]}] unexpected=[]"; exit 1
 fi
 echo "PASS missing=[] unexpected=[]"
+
+# Docs under .claude/agents must not recommend archived profiles.
+archived=$(find .claude/agents-archive -name '*.md' ! -name README.md -print0 2>/dev/null \
+  | xargs -0 sed -s -n '1,12s/^name:[[:space:]]*//p' | tr -d '"\r' | sort -u)
+stale=()
+while IFS= read -r a; do
+  [ -z "$a" ] && continue
+  printf '%s\n' "$profiles" | grep -qxF "$a" && continue
+  grep -rqw --include='*.md' -e "$a" .claude/agents && stale+=("$a")
+done <<< "$archived"
+if [ "${#stale[@]}" -gt 0 ]; then
+  echo "FAIL stale_doc_refs=[${stale[*]}]"; exit 1
+fi
+echo "PASS stale_doc_refs=[]"
