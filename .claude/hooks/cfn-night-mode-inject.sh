@@ -45,13 +45,16 @@ emit_ups(){ # emit_ups <context-text> -> valid UserPromptSubmit JSON via jq -n
 # Once per session: the UserPromptSubmit text speaks on the first prompt only.
 # State file ups-<session_id> under the cache dir; no session_id -> always speak.
 # Returns 0 when the caller may speak (and records it), 1 when already spoken.
+# $1 = key "<kind>-<cksum of flag/marker contents>": night mode re-armed (new flag
+# timestamp) or a new pending-review marker speaks again; kinds never share state.
 ups_first_prompt(){
-    local sid state_dir
+    local sid state_dir key
+    key="$1"
     sid=$(printf '%s' "$INPUT" | jq -rj '.session_id // empty' 2>/dev/null | tr -c 'A-Za-z0-9._-' '_')
     [ -n "$sid" ] || return 0
     state_dir="${XDG_CACHE_HOME:-$HOME/.cache}/cfn-night-mode"
-    [ -f "$state_dir/ups-$sid" ] && return 1
-    { mkdir -p "$state_dir" && : > "$state_dir/ups-$sid"; } 2>/dev/null || true
+    [ -f "$state_dir/ups-$sid-$key" ] && return 1
+    { mkdir -p "$state_dir" && : > "$state_dir/ups-$sid-$key"; } 2>/dev/null || true
     return 0
 }
 
@@ -75,7 +78,7 @@ if [ -n "$FLAG_TS" ]; then
             ;;
         *)
             REMINDER=$(printf 'Night mode is ON: no AskUserQuestion, no plan stalls; no user is awake to answer. Decide with the most conservative reversible option; never widen scope. Never execute destructive ops: DB DELETE/DROP/TRUNCATE, deploys, unlisted git push, force/reset/clean, credential changes, new Anthropic provider calls. Defer those as blocking proposed decisions instead. Log every choice now with decision-log record.sh (slug night-%s) and continue. Commit finished work; git push only to the night-mode-push-allow list of the project (plain fast-forward), never force, delete or rewrite. Full contract was injected at session start.' "$(date +%F)")
-            ups_first_prompt && emit_ups "$REMINDER"
+            ups_first_prompt "night-$(printf '%s' "$FLAG_TS" | cksum | cut -d' ' -f1)" && emit_ups "$REMINDER"
             ;;
     esac
     exit 0
@@ -89,7 +92,7 @@ if [ -f "$PENDING" ]; then
     REMINDER="${PRE}${MARKER_TS}${MID}"
     case "$EVENT" in
         SessionStart) printf '%s\n' "$REMINDER" ;;
-        *)            ups_first_prompt && emit_ups "$REMINDER" ;;
+        *)            ups_first_prompt "review-$(printf '%s' "$MARKER_TS" | cksum | cut -d' ' -f1)" && emit_ups "$REMINDER" ;;
     esac
 fi
 

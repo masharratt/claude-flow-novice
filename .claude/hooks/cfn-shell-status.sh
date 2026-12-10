@@ -56,7 +56,7 @@ done <<< "$ROWS"
 printf '%s' "$KEEP" > "$LEDGER"
 
 # RUNNING rows repeat every turn; speak only when the running pid set changed since the
-# last emit for this session, or 30+ min passed. FINISHED / SERVICE rows are one-shot
+# last emit for this session, or 10+ min passed. FINISHED / SERVICE rows are one-shot
 # (their row is dropped above), so they always emit, RUNNING rows riding along.
 # State: <ledger-dir>/<session>.status = "<pid-set-hash> <last-emit-epoch>".
 STATE="${LEDGER%.tsv}.status"
@@ -67,7 +67,7 @@ LAST_HASH=""; LAST_EMIT=0
 case "$LAST_EMIT" in ''|*[!0-9]*) LAST_EMIT=0 ;; esac
 RUN_EMIT=0
 if [ -n "$RUN_LINES" ]; then
-  if [ "$SET_HASH" != "$LAST_HASH" ] || [ $((NOW - LAST_EMIT)) -ge 1800 ]; then RUN_EMIT=1; fi
+  if [ "$SET_HASH" != "$LAST_HASH" ] || [ $((NOW - LAST_EMIT)) -ge 600 ]; then RUN_EMIT=1; fi
 fi
 if [ -n "$LINES" ] || [ "$RUN_EMIT" = 1 ]; then
   LINES="${RUN_LINES}${LINES}"

@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # cfn-shell-status.sh (UserPromptSubmit): RUNNING-only status is emitted when the set of
-# running pids changed since the last emit for the session, or 30+ min passed.
+# running pids changed since the last emit for the session, or 10+ min passed.
 # FINISHED / SERVICE rows are one-shot news and always emit.
 set -u
 HERE="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
@@ -35,12 +35,16 @@ spawn; P2=$SPAWNED; row "$P2"
 OUT3=$(run)
 { printf '%s' "$OUT3" | grep -q "pid $P2"; } && ok "new running pid re-emits" || no "changed set silent (out=$OUT3)"
 
-# age the last emit past 30 minutes -> re-emit even though the set is unchanged
+# age the last emit past 10 minutes -> re-emit even though the set is unchanged
 [ -f "$STATE" ] || no "state file missing at $STATE"
 read -r H E < "$STATE"
-printf '%s %s\n' "$H" "$(( $(date +%s) - 31*60 ))" > "$STATE"
+# 9 min: still silent; 11 min: re-emits (window is 10 min so a compaction cannot hide it long)
+printf '%s %s\n' "$H" "$(( $(date +%s) - 9*60 ))" > "$STATE"
+OUT3B=$(run)
+[ -z "$OUT3B" ] && ok "silent at 9 min" || no "spoke at 9 min ($OUT3B)"
+printf '%s %s\n' "$H" "$(( $(date +%s) - 11*60 ))" > "$STATE"
 OUT4=$(run)
-printf '%s' "$OUT4" | grep -q "RUNNING" && ok "re-emits after 30 min" || no "no re-emit after 30 min (out=$OUT4)"
+printf '%s' "$OUT4" | grep -q "RUNNING" && ok "re-emits after 10 min window" || no "no re-emit after 10 min (out=$OUT4)"
 OUT4B=$(run)
 [ -z "$OUT4B" ] && ok "silent again right after the timed re-emit" || no "timed re-emit not recorded ($OUT4B)"
 

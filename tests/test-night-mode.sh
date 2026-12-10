@@ -232,9 +232,26 @@ ONCE3=$(bash "$INJECT" <<<'{"session_id":"s-other","hook_event_name":"UserPrompt
 ONCE_SS=$(bash "$INJECT" <<<"$SS_PAYLOAD" 2>&1)
 echo "$ONCE_SS" | grep -q "NIGHT MODE ACTIVE (since" \
   && ok "SessionStart still injects after UPS state exists" || no "SS after once ($ONCE_SS)"
-ls "$XDG_CACHE_HOME/cfn-night-mode/ups-s1" >/dev/null 2>&1 \
-  && ok "state file ups-<session_id> under cache dir" || no "state file missing"
+ls "$XDG_CACHE_HOME"/cfn-night-mode/ups-s1-night-* >/dev/null 2>&1 \
+  && ok "state file ups-<session_id>-night-<flag> under cache dir" || no "state file missing"
+# flag re-armed with a new timestamp (day 2) in the same long-lived session: speaks again
+printf '%s\n' "2099-01-02T00:00:00Z" > "$FLAG"
+DAY2=$(bash "$INJECT" <<<"$UPS_PAYLOAD" 2>/dev/null)
+[ -n "$DAY2" ] && ok "night on day 2 speaks again in a long-lived session" || no "day2 silent"
+DAY2B=$(bash "$INJECT" <<<"$UPS_PAYLOAD" 2>/dev/null)
+[ -z "$DAY2B" ] && ok "day 2 second prompt silent" || no "day2 repeat spoke"
 bash "$NM" off >/dev/null 2>&1
+# review reminder seen earlier must not silence a later night-mode reminder
+rm -rf "$XDG_CACHE_HOME"
+printf '%s\n' "2099-02-01T00:00:00Z" > "$PENDING"
+REV1=$(bash "$INJECT" <<<"$UPS_PAYLOAD" 2>/dev/null)
+rm -f "$PENDING"
+printf '%s\n' "2099-02-02T00:00:00Z" > "$FLAG"
+NIGHT_AFTER=$(bash "$INJECT" <<<"$UPS_PAYLOAD" 2>/dev/null)
+{ [ -n "$REV1" ] && [ -n "$NIGHT_AFTER" ]; } \
+  && ok "review reminder seen earlier does not silence night mode" || no "kinds share state (rev=$REV1 night=$NIGHT_AFTER)"
+rm -f "$FLAG"
+reset_state
 reset_state
 
 echo "=== group 4: report ==="
