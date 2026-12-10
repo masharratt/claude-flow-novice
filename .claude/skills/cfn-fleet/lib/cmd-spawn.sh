@@ -322,7 +322,10 @@ _fleet_exec_words() {
   read -r -a words <<< "$2"
   if [[ "$b" =~ ^\$HOME/[A-Za-z0-9._/+-]+$ ]]; then line="exec $b"
   else line="exec $(printf '%q' "$b")"; fi
-  for w in ${words[@]+"${words[@]}"}; do line+=" $(printf '%q' "$w")"; done
+  for w in ${words[@]+"${words[@]}"}; do
+    # $HOME/<safe path> stays expandable (the worker-settings.json row word)
+    if [[ "$w" =~ ^\$HOME/[A-Za-z0-9._/+-]+$ ]]; then line+=" $w"; else line+=" $(printf '%q' "$w")"; fi
+  done
   printf '%s\n' "$line"
 }
 
