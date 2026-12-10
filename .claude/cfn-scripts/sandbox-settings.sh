@@ -69,6 +69,84 @@ cfn_sandbox_settings_json(){
   printf '{"sandbox":%s,"permissions":{"deny":%s}}\n' "$sandbox" "$(cfn_json_list ${rules[@]+"${rules[@]}"})"
 }
 
+# Worker lane context diet (Phase 3, 2026-12-10): engines.env claude rows carry
+# `--settings $HOME/.claude/cfn-config/worker-settings.json`. Claude Code keeps
+# only the LAST --settings flag, so a second one would silently drop the lock
+# above. Spawners therefore strip that pair from the args and fold the file into
+# the locked JSON with cfn_sandbox_merge_worker; any other --settings is refused.
+
+# cfn_worker_settings_path WORD -> the absolute file when WORD names the
+# worker-settings file ($HOME/... or the expanded path) and it exists, else rc 1.
+cfn_worker_settings_path(){
+  local w="${1:-}" p
+  p="${w/#\$HOME/$HOME}"
+  [ "$p" = "$HOME/.claude/cfn-config/worker-settings.json" ] || return 1
+  # tests point this at a worktree copy; a lane's environment never can
+  [ "${CFN_TEST_MODE:-}" = 1 ] && p="${CFN_WORKER_SETTINGS_FILE:-$p}"
+  [ -f "$p" ] || return 1
+  cfn_sandbox_safe_path "$p" || return 1
+  printf '%s\n' "$p"
+}
+
+# cfn_sandbox_merge_worker JSON FILE -> JSON with FILE's keys folded in (one
+# line, no single quote). permissions.deny lists concatenate; the lock's own
+# keys win on any clash. rc 1 on bad JSON.
+cfn_sandbox_merge_worker(){
+  python3 - "$1" "$2" <<'PY' || return 1
+import json, sys
+base, extra = json.loads(sys.argv[1]), json.load(open(sys.argv[2]))
+# Whitelist only: the file lives in the repo, so anything else (hooks, env,
+# apiKeyHelper) would let one lane plant behaviour for every later lane.
+for k in ("disableClaudeAiConnectors", "skillOverrides"):
+    if k in extra and k not in base:
+        base[k] = extra[k]
+deny = (extra.get("permissions") or {}).get("deny", [])
+if deny:
+    base.setdefault("permissions", {})["deny"] = base.get("permissions", {}).get("deny", []) + deny
+out = json.dumps(base, separators=(",", ":"))
+if "'" in out: sys.exit(1)
+print(out)
+PY
+}
+
+# cfn_worker_args_norm ARGS_STRING -> the string with the worker-settings words
+# removed (--settings $HOME/.claude/cfn-config/worker-settings.json and, from the
+# first rollout, --strict-mcp-config / --disable-slash-commands) when the row
+# runs claude directly. cfn-fleet compares a run dir's engines.env copy with the
+# shared registry through this, so copies made before the rollout still spawn.
+# Rows that merely start with another word (glm via zai-fence) are untouched.
+cfn_worker_args_norm(){
+  local -a w=() o=()
+  local i=0 n
+  read -r -a w <<< "${1:-}"
+  case "${w[0]:-}" in --model) ;; *) printf '%s\n' "${1:-}"; return 0 ;; esac
+  n=${#w[@]}
+  while [ "$i" -lt "$n" ]; do
+    case "${w[$i]}" in
+      --settings) if [ "${w[$((i+1))]:-}" = '$HOME/.claude/cfn-config/worker-settings.json' ]; then i=$((i+2)); continue; fi ;;
+      --strict-mcp-config|--disable-slash-commands) i=$((i+1)); continue ;;
+    esac
+    o+=("${w[$i]}"); i=$((i+1))
+  done
+  printf '%s\n' "${o[*]-}"
+}
+
+# cfn_worker_args_split ARGS... -> sets CFN_WORKER_ARGS (array, worker pair
+# removed) and CFN_WORKER_FILE (path or empty).
+cfn_worker_args_split(){
+  CFN_WORKER_ARGS=() CFN_WORKER_FILE=""
+  local a prev=""
+  for a in "$@"; do
+    if [ "$prev" = "--settings" ]; then
+      prev=""
+      if CFN_WORKER_FILE=$(cfn_worker_settings_path "$a"); then unset 'CFN_WORKER_ARGS[${#CFN_WORKER_ARGS[@]}-1]'; continue; fi
+      CFN_WORKER_FILE=""
+    fi
+    CFN_WORKER_ARGS+=("$a"); prev="$a"
+  done
+  return 0
+}
+
 # cfn_sandbox_local_probe -> rc 0 when THIS machine can build Claude Code's
 # Bash sandbox, else rc 1 with CFN_SANDBOX_WHY / CFN_SANDBOX_FIX set (caller
 # scope, "; "-joined). Linux: bwrap must create a namespace and socat must

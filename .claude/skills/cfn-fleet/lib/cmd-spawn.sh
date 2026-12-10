@@ -322,7 +322,10 @@ _fleet_exec_words() {
   read -r -a words <<< "$2"
   if [[ "$b" =~ ^\$HOME/[A-Za-z0-9._/+-]+$ ]]; then line="exec $b"
   else line="exec $(printf '%q' "$b")"; fi
-  for w in ${words[@]+"${words[@]}"}; do line+=" $(printf '%q' "$w")"; done
+  for w in ${words[@]+"${words[@]}"}; do
+    # $HOME/<safe path> stays expandable (the worker-settings.json row word)
+    if [[ "$w" =~ ^\$HOME/[A-Za-z0-9._/+-]+$ ]]; then line+=" $w"; else line+=" $(printf '%q' "$w")"; fi
+  done
   printf '%s\n' "$line"
 }
 
@@ -666,7 +669,9 @@ main() {
      && reg_row=$(_engines_row "$reg_file" "$engine" 2>/dev/null); then
     local -a rf=()
     mapfile -t rf <<< "$reg_row"
-    if [ "${rf[1]}" != "$bin" ] || [ "${rf[2]}" != "$args_str" ]; then
+    # worker-settings words are compared stripped, so run dirs made before that
+    # rollout (old rows) and after it both spawn
+    if [ "${rf[1]}" != "$bin" ] || [ "$(cfn_worker_args_norm "${rf[2]}")" != "$(cfn_worker_args_norm "$args_str")" ]; then
       fleet_die 65 "spawn: engine '$engine' in $(fleet_engines_file) runs '$bin $args_str', but the shared registry ($reg_file) says '${rf[1]} ${rf[2]}'; refusing (restore the row, or give a custom command its own engine name)"
     fi
   fi

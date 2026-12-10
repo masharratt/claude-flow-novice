@@ -272,7 +272,12 @@ cmd_spawn() {
     rf_top=$(git -C "$cwd" rev-parse --show-toplevel 2>/dev/null) || rf_top=$(cd -P "$cwd" && pwd -P)
     rf_inbox="$rf_top/.claude-tmp/repeat-fix"
   fi
+  local worker_file=""
   if [ "$bin_kind" = claude ]; then
+    # The engine row's worker-settings --settings pair is folded into the
+    # locked JSON below (claude keeps only the last --settings flag).
+    cfn_worker_args_split ${words[@]+"${words[@]}"}
+    words=(${CFN_WORKER_ARGS[@]+"${CFN_WORKER_ARGS[@]}"}); worker_file="$CFN_WORKER_FILE"
     for w in ${words[@]+"${words[@]}"}; do
       case "$w" in
         --settings|--settings=*)
@@ -294,6 +299,10 @@ cmd_spawn() {
     fi
     sbx_settings=$(_ta_sandbox_settings "$cwd" "$outbox" "$_TA_SBX_ON") \
       || _ta_die 66 "spawn: could not build the sandbox settings for $name"
+    if [ -n "$worker_file" ]; then
+      sbx_settings=$(cfn_sandbox_merge_worker "$sbx_settings" "$worker_file") \
+        || _ta_die 66 "spawn: could not merge $worker_file into the sandbox settings for $name"
+    fi
     # Single-quoted on purpose: every path in it passed cfn_sandbox_safe_path
     # (no quote, backslash or space), so the JSON stays readable in dry-run.
     sbx_q=" --settings '$sbx_settings'"

@@ -83,6 +83,38 @@ assert_out_has() { # assert_out_has NEEDLE DESC cmd...
 
 echo "== cfn-tmux-agents tests (socket: $SOCK) =="
 
+# 00. worker lane context diet (harness-trim p3, 2026-12-10). claude-sub and
+# claude-haiku rows carry the worker-settings pair; spawn folds it into the ONE
+# locked --settings (claude keeps only the last --settings flag). Runs first:
+# the suite aborts later on the known safe-rm cleanup refusal.
+WS_ENG="$(cd "$SKILL_DIR/../../cfn-config" && pwd -P)/engines.env"
+WS_JSON="$(cd "$SKILL_DIR/../../cfn-config" && pwd -P)/worker-settings.json"
+WS_CWD="$GTD/ws-cwd"; mkdir -p "$WS_CWD"
+ws_py() { python3 -c 'import json,sys; d=json.loads(sys.argv[1]); print(json.dumps(eval(sys.argv[2])))' "$1" "$2" 2>/dev/null || echo "<bad-json>"; }
+for eng in claude-sub claude-haiku; do
+  row=$(grep -E "^$eng \\| " "$WS_ENG" || true)
+  case "$row" in
+    *"--strict-mcp-config"*|*"--disable-slash-commands"*) bad "$eng row must not carry --strict-mcp-config or --disable-slash-commands (playwright and skills stay available)" ;;
+    *'--settings $HOME/.claude/cfn-config/worker-settings.json |'*) ok "$eng row carries only the worker-settings --settings" ;;
+    *) bad "$eng row lacks the worker flags: ${row:0:160}" ;;
+  esac
+  OUT=$(CFN_TEST_MODE=1 TMUX_AGENTS_ENGINES_FILE="$WS_ENG" CFN_WORKER_SETTINGS_FILE="$WS_JSON" "$EXE" spawn "s-ws-$eng" --socket "$SOCK" \
+    --engine "$eng" --cwd "$WS_CWD" --dry-run 2>&1) || true
+  [ "$(printf '%s' "$OUT" | grep -o -- '--settings ' | wc -l | tr -d ' ')" = 1 ] \
+    && ok "$eng: exactly one --settings reaches claude" || bad "$eng: --settings count != 1: ${OUT:0:300}"
+  js=$(python3 -c 'import re,sys; m=re.search(r"--settings \x27([^\x27]*)\x27", sys.argv[1]); print(m.group(1).replace(chr(92)+chr(34), chr(34)) if m else "")' "$OUT")
+  [ "$(ws_py "$js" 'd["sandbox"]["enabled"]')" = true ] && ok "$eng: sandbox lock survives the worker merge" || bad "$eng: sandbox lock lost"
+  [ "$(ws_py "$js" 'd["disableClaudeAiConnectors"]')" = true ] && ok "$eng: connectors disabled in the merged settings" || bad "$eng: disableClaudeAiConnectors missing"
+  [ "$(ws_py "$js" 'd["skillOverrides"].get("cfn-megaplan")')" = '"off"' ] && ok "$eng: skillOverrides merged" || bad "$eng: skillOverrides missing"
+  [ "$(ws_py "$js" 'any(r.startswith("Edit(") for r in d["permissions"]["deny"]) and any(r.startswith("Agent(") for r in d["permissions"]["deny"])')" = true ] \
+    && ok "$eng: Edit deny rules kept next to the Agent deny list" || bad "$eng: deny rules not merged"
+  case "$OUT" in *"--strict-mcp-config"*|*"--disable-slash-commands"*) bad "$eng: launch still carries --strict-mcp-config/--disable-slash-commands" ;; *) ok "$eng: launch drops --strict-mcp-config and --disable-slash-commands" ;; esac
+  [ "$(ws_py "$js" 'any(r.startswith("Edit(/") and r.endswith("/.claude/cfn-config/**)") for r in d["permissions"]["deny"])')" = true ] \
+    && ok "$eng: .claude/cfn-config is write-denied" || bad "$eng: cfn-config not write-denied"
+done
+RC=0; "$EXE" spawn s-ws-bad --socket "$SOCK" --engine claude-sub --args "--settings /tmp/other.json" --cwd "$WS_CWD" --dry-run >/dev/null 2>&1 || RC=$?
+[ "$RC" -ne 0 ] && ok "a foreign --settings is still refused" || bad "foreign --settings accepted"
+
 # 0. banner regexes match current TUIs (codex-cli 0.150.1 shows "Ask Codex",
 #    not "provider: openai"; live-smoked 2026-09-10; "Ask Codex" re-verified
 #    present in the 0.156.1 TUI binary 2026-09-24)

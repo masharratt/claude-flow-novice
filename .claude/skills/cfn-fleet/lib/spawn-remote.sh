@@ -228,6 +228,16 @@ _spawn_remote_ship_launch(){
   # engines.env row is data, so each word is %q-quoted by the same helper the
   # local path uses; quotes, ;, $(...) or backticks can never run as server
   # shell code. The scope prefix is built here from validated knobs only.
+  # engines.env worker-settings pair: fold into the locked JSON (claude keeps
+  # only the last --settings flag, so a second one would drop the lock).
+  local -a _wsplit=(); local _wfile=""
+  read -r -a _wsplit <<< "$args_str"
+  cfn_worker_args_split ${_wsplit[@]+"${_wsplit[@]}"}
+  _wfile="$CFN_WORKER_FILE"; args_str="${CFN_WORKER_ARGS[*]-}"
+  if [ -n "$_wfile" ]; then
+    settings=$(cfn_sandbox_merge_worker "$settings" "$_wfile") \
+      || { echo "spawn: could not merge $_wfile into the settings for $name" >&2; return 1; }
+  fi
   exec_line=$(_fleet_exec_words "$bin" "$args_str") || return 1
   case "$settings" in *"'"*) echo "spawn: generated settings for $name hold a quote; refusing" >&2; return 1 ;; esac
   pane_cmd+="exec $scope${exec_line#exec } --settings '$settings'"
