@@ -135,6 +135,8 @@ check_has "weekly defaults to the installer's address" "$(cat "$TMP/mail.log")" 
 : > "$TMP/mail.log"
 HOME="$H" CFN_AUDIT_TO=michael/s/override CFN_AUDIT_CONFIG="$CFG" CFN_AUDIT_ROOT="$R" CFN_AUDIT_MAILBOX="$BIN/mailbox.sh" CFN_AUDIT_REPO="$REPO" bash "$WEEKLY" >/dev/null 2>&1
 check_has "CFN_AUDIT_TO wins over the stored address" "$(cat "$TMP/mail.log")" "[michael/s/override]"
+HOME="$H" CFN_AUDIT_CONFIG="$CFG" CFN_AUDIT_ROOT="$R" CFN_AUDIT_MAILBOX="$BIN/mailbox.sh" CFN_AUDIT_REPO="$REPO" bash "$WEEKLY" --set-recipient michael/s/given >/dev/null 2>&1
+check_eq "--set-recipient ADDR stores the given address" "$(cat "$CFG" 2>/dev/null)" "michael/s/given"
 
 echo
 echo "cfn-harness-audit: $PASS passed, $FAIL failed"
