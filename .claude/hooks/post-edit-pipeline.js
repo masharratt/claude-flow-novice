@@ -909,10 +909,19 @@ if (ext === '.rs') {
       // cannot hang the hook. --quiet keeps the no-finding case silent.
       // --message-format=short gives one compact line per error, mirroring
       // the format shellcheck --format=gcc emits.
-      const cargoRun = spawnSync(CARGO_BIN, ['check', '--quiet', '--message-format=short'], {
+      // Run at nice 10 with a small job cap: 14 lanes editing Rust at once
+      // drove the 16-core desktop to load 26-28 (MDTWII tools desk,
+      // 2026-12-10). CFN_HOOK_CARGO_JOBS overrides the cap of 2; a lower
+      // CARGO_BUILD_JOBS the caller already set is kept.
+      // cfn: fixed cap per check, host-wide cargo slot pool if lanes still overload
+      const capJobs = parseInt(process.env.CFN_HOOK_CARGO_JOBS || '2', 10) || 2;
+      const callerJobs = parseInt(process.env.CARGO_BUILD_JOBS || '', 10);
+      const cargoJobs = callerJobs > 0 && callerJobs < capJobs ? callerJobs : capJobs;
+      const cargoRun = spawnSync('nice', ['-n', '10', CARGO_BIN, 'check', '--quiet', '--message-format=short'], {
         cwd: crateRoot,
         encoding: 'utf-8',
-        timeout: 180000
+        timeout: 180000,
+        env: { ...process.env, CARGO_BUILD_JOBS: String(cargoJobs) }
       });
 
       const cargoStatus = cargoRun.status;

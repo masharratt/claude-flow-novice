@@ -3,7 +3,7 @@
 
 # Feature Status
 
-**Last Updated:** 2026-12-10 wiki sync
+**Last Updated:** 2026-12-11 wiki sync
 
 ## Status Rollup
 
