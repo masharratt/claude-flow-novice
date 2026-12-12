@@ -453,6 +453,8 @@ cmd_spawn() {
   # Keep a pane that dies before its banner, so its error text and exit
   # status can be printed; switched off again once the banner shows.
   tmux -L "$TA_SOCK" set-option -w -t "$name" remain-on-exit on 2>/dev/null || true
+  # Remember the engine kind so `send` can wait for the Codex ready marker.
+  [ "$bin_kind" != codex ] || tmux -L "$TA_SOCK" set-option -t "$name" @ta_kind codex 2>/dev/null || true
   if ! tmux -L "$TA_SOCK" send-keys -t "$name" -l "$CFN_SPAWN_LAUNCH_LINE"; then
     [ -z "$CFN_SPAWN_ENV_DIR" ] || rm -rf "$CFN_SPAWN_ENV_DIR"
     _ta_die 66 "spawn: could not reach pane $name (session died at launch?)"
@@ -589,6 +591,8 @@ cmd_spawn() {
     # working indicator). tmux-agents knobs map onto the helper's.
     local send_rc=0 ready_wait=0
     [ "$bin_kind" != claude ] || ready_wait=1
+    # Codex: wait for the input placeholder before typing (no caller sleep).
+    _ta_wait_ready "$TA_SOCK" "$name" "$bin_kind" spawn || exit 69
     TUI_READY_WAIT=$ready_wait \
     TUI_READY_TIMEOUT=$(_ta_env_seconds TMUX_AGENTS_READY_TIMEOUT 12) \
     TUI_MODAL_SETTLE="${TMUX_AGENTS_TRUST_SETTLE:-1.5}" \
@@ -637,7 +641,9 @@ cmd_send() {
   [ -n "$name" ] && [ -n "$text" ] || _ta_die 64 "usage: execute.sh send NAME TEXT..."
   _ta_use_lane "$name" && tmux -L "$TA_SOCK" has-session -t "$name" 2>/dev/null \
     || _ta_die 65 "send: no session '$name' on ${TA_WHERE:-socket $TA_SOCK}"
-  local src=0
+  local src=0 wrc=0
+  _ta_wait_ready "$TA_SOCK" "$name" "$(_ta_lane_kind "$TA_SOCK" "$name")" send || wrc=$?
+  [ "$wrc" = 0 ] || exit 69
   _ta_send_followup "$TA_SOCK" "$name" "$text" || src=$?
   case "$src" in
     0) ;;

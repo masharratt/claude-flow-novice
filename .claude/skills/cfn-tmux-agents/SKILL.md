@@ -237,6 +237,20 @@ initial prompt must be self-contained):
 $A spawn impl-x --engine codex --prompt-file /tmp/brief-x.md
 ```
 
+Start a Codex lane (current model slug from the codex cache, then send later):
+
+```bash
+M=$(jq -r '.models[0].slug' ~/.codex/models_cache.json)   # today gpt-6.3-astra
+$A spawn impl-y --engine codex-render --model "$M" --cwd "$PWD"
+$A send impl-y "read /tmp/brief-y.md and start"   # waits for the Codex input box
+```
+
+Both `send` and `spawn --prompt` on a codex lane wait for the input placeholder
+(`Ask Codex to do anything`, no `Working` line) before typing, so no caller sleep is
+needed. Timeout: `TA_READY_TIMEOUT` seconds (60); on timeout nothing is typed and the
+command exits 69 naming the lane. Code: `lib/common.sh` (`_ta_wait_ready`). Test:
+`tests/test-codex-ready.sh`.
+
 ## Implementation
 
 - `execute.sh` - dispatcher: arg parse, socket pre-scan, subcommands.

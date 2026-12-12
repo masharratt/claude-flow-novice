@@ -344,6 +344,47 @@ _ta_settings_error_exit() {
   exit 68
 }
 
+# Codex ready marker (BUG codex-first-chars-lost, 2026-12-11): the "OpenAI Codex"
+# banner draws before the TUI reads keys; text typed then lost its start. Ready
+# = the input placeholder shows and no working line (tui_busy, shared lib).
+# _ta_codex_screen_ready SCREEN: rc 0 when SCREEN is a ready Codex input.
+_ta_codex_screen_ready() {
+  grep -Fq 'Ask Codex to do anything' <<<"$1" && ! tui_busy "$1"
+}
+
+# _ta_lane_kind SOCK TARGET: engine kind of a lane ("codex" or empty). Spawn
+# stores it in the session option @ta_kind; older lanes fall back to the pane
+# command name.
+_ta_lane_kind() {
+  local k
+  k=$(tmux -L "$1" show-options -qv -t "$2" @ta_kind 2>/dev/null || true)
+  if [ -z "$k" ]; then
+    k=$(tmux -L "$1" display-message -p -t "$2" '#{pane_current_command}' 2>/dev/null || true)
+    case "$k" in *codex*) k=codex ;; *) k="" ;; esac
+  fi
+  printf '%s' "$k"
+}
+
+# _ta_wait_ready SOCK TARGET KIND LABEL: block until the lane can take typed
+# text. Only codex has a marker; other kinds return 0 at once. Timeout:
+# TA_READY_TIMEOUT seconds (60). rc 0 ready, 1 timeout (error printed), 2 pane
+# dead (error printed). LABEL prefixes the error ("send" / "spawn").
+_ta_wait_ready() {
+  local sock="$1" tgt="$2" kind="$3" label="$4" t deadline
+  [ "$kind" = codex ] || return 0
+  t=$(_ta_env_seconds TA_READY_TIMEOUT 60)
+  deadline=$((SECONDS + t))
+  while :; do
+    _tui_pane_dead "$sock" "$tgt" && {
+      echo "$label: lane '$tgt' pane is dead; nothing typed" >&2; return 2; }
+    _ta_codex_screen_ready "$(_tui_screen "$sock" "$tgt")" && return 0
+    [ "$SECONDS" -lt "$deadline" ] || break
+    sleep 0.2
+  done
+  echo "$label: lane '$tgt' not ready after ${t}s (TA_READY_TIMEOUT): the Codex input placeholder 'Ask Codex to do anything' with no Working line never showed; nothing typed. Inspect: execute.sh capture $tgt --socket $sock" >&2
+  return 1
+}
+
 # First-prompt ready check, send and landing check: shared with cfn-fleet in
 # cfn-scripts/lib/tui-prompt.sh (tui_send_first_prompt), sourced by execute.sh.
 
