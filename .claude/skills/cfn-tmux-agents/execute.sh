@@ -642,7 +642,7 @@ cmd_send() {
   _ta_use_lane "$name" && tmux -L "$TA_SOCK" has-session -t "$name" 2>/dev/null \
     || _ta_die 65 "send: no session '$name' on ${TA_WHERE:-socket $TA_SOCK}"
   local src=0 wrc=0
-  _ta_wait_ready "$TA_SOCK" "$name" "$(_ta_lane_kind "$TA_SOCK" "$name")" send || wrc=$?
+  _ta_wait_ready "$TA_SOCK" "$name" "$(_ta_lane_kind "$TA_SOCK" "$name")" send up || wrc=$?
   [ "$wrc" = 0 ] || exit 69
   _ta_send_followup "$TA_SOCK" "$name" "$text" || src=$?
   case "$src" in

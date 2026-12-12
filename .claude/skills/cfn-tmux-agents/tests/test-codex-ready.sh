@@ -68,9 +68,26 @@ OUT=$(FAKE_READY_NEVER=1 TA_READY_TIMEOUT=3 spawn "$L" --prompt "$TEXT") && rc=0
 case "$OUT" in *"lane '$L' not ready after 3s"*) ok "spawn error names lane and timeout" ;; *) bad "spawn error: ${OUT:0:400}" ;; esac
 "$EXE" kill "$L" >/dev/null 2>&1 || true
 
-# 5. predicate: a Working line means not ready
+# 5. send to a busy lane types at once (codex queues input while Working)
+L=cxr-busy-$$; export FAKE_LOG="$TD/log-busy"; : > "$FAKE_LOG"
+FAKE_BUSY=1 spawn "$L" >/dev/null || true
+for _ in $(seq 1 50); do "$EXE" capture "$L" 2>/dev/null | grep -q 'Working (' && break; sleep 0.2; done
+T0=$SECONDS
+OUT=$(TA_READY_TIMEOUT=30 "$EXE" send "$L" "$TEXT" 2>&1) && rc=0 || rc=$?
+EL=$((SECONDS - T0)); sleep 1
+[ "$rc" = 0 ] && [ "$EL" -le 8 ] && ok "send to a busy codex lane returns at once (${EL}s)" || bad "busy send rc=$rc ${EL}s: ${OUT:0:300}"
+grep -qxF -- "$TEXT" "$FAKE_LOG" && ok "text queued whole on the busy lane" || bad "busy log: $(cat "$FAKE_LOG")"
+"$EXE" kill "$L" >/dev/null 2>&1 || true
+
+# 6. predicates
 source "$SKILL_DIR/../../cfn-scripts/lib/tui-prompt.sh"
 source "$SKILL_DIR/lib/common.sh" 2>/dev/null || true
+_ta_codex_screen_up $'OpenAI Codex\nWorking (3s - esc to interrupt)\n> ' && ok "up: working line" || bad "up: working line"
+_ta_codex_screen_up $'OpenAI Codex\n> half typed te' && ok "up: prompt line with partial text" || bad "up: partial text"
+_ta_codex_screen_up $'│ >_ OpenAI Codex (v0.177)\n' && bad "up: banner box counted" || ok "banner-only is not up"
+_ta_codex_screen_up '' && bad "up: empty screen counted" || ok "empty screen is not up"
+
+# 7. spawn predicate: a Working line means not ready
 _ta_codex_screen_ready $'Ask Codex to do anything\n> ' && ok "placeholder alone is ready" || bad "placeholder not ready"
 _ta_codex_screen_ready $'Working (3s • esc to interrupt)\nAsk Codex to do anything' && bad "Working line counted as ready" || ok "Working line is not ready"
 _ta_codex_screen_ready $'OpenAI Codex\n' && bad "banner alone counted as ready" || ok "banner alone is not ready"

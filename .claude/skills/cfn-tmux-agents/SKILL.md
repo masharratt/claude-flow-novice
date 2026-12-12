@@ -245,9 +245,10 @@ $A spawn impl-y --engine codex-render --model "$M" --cwd "$PWD"
 $A send impl-y "read /tmp/brief-y.md and start"   # waits for the Codex input box
 ```
 
-Both `send` and `spawn --prompt` on a codex lane wait for the input placeholder
-(`Ask Codex to do anything`, no `Working` line) before typing, so no caller sleep is
-needed. Timeout: `TA_READY_TIMEOUT` seconds (60); on timeout nothing is typed and the
+`spawn --prompt` on a codex lane waits for the input placeholder (`Ask Codex to do anything`,
+no `Working` line) before typing; `send` waits only until the TUI is up (placeholder,
+a `Working` line, or an input prompt line), so follow-ups to a busy lane type at once
+(Codex queues them). No caller sleep is needed. Timeout: `TA_READY_TIMEOUT` seconds (60); on timeout nothing is typed and the
 command exits 69 naming the lane. Code: `lib/common.sh` (`_ta_wait_ready`). Test:
 `tests/test-codex-ready.sh`.
 

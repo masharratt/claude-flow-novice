@@ -352,6 +352,16 @@ _ta_codex_screen_ready() {
   grep -Fq 'Ask Codex to do anything' <<<"$1" && ! tui_busy "$1"
 }
 
+# _ta_codex_screen_up SCREEN: rc 0 when the Codex TUI is up and takes typed text:
+# placeholder, a working line (Codex queues input while Working) or an input
+# prompt line (a box holding partly typed text hides the placeholder). A fresh
+# pane showing only the banner, or nothing, is not up. Used by send.
+_ta_codex_screen_up() {
+  grep -Fq 'Ask Codex to do anything' <<<"$1" && return 0
+  tui_busy "$1" && return 0
+  grep -Eq '^[[:space:]]*(›|❯|>)([[:space:]]|$)' <<<"$1"
+}
+
 # _ta_lane_kind SOCK TARGET: engine kind of a lane ("codex" or empty). Spawn
 # stores it in the session option @ta_kind; older lanes fall back to the pane
 # command name.
@@ -365,23 +375,27 @@ _ta_lane_kind() {
   printf '%s' "$k"
 }
 
-# _ta_wait_ready SOCK TARGET KIND LABEL: block until the lane can take typed
-# text. Only codex has a marker; other kinds return 0 at once. Timeout:
+# _ta_wait_ready SOCK TARGET KIND LABEL [MODE]: block until the lane can take
+# typed text. Only codex has a marker; other kinds return 0 at once. MODE
+# "ready" (default, spawn): placeholder AND not busy. MODE "up" (send): the TUI
+# is up, busy or not (_ta_codex_screen_up). Timeout:
 # TA_READY_TIMEOUT seconds (60). rc 0 ready, 1 timeout (error printed), 2 pane
 # dead (error printed). LABEL prefixes the error ("send" / "spawn").
 _ta_wait_ready() {
-  local sock="$1" tgt="$2" kind="$3" label="$4" t deadline
+  local sock="$1" tgt="$2" kind="$3" label="$4" mode="${5:-ready}" t deadline scr pred=_ta_codex_screen_ready
   [ "$kind" = codex ] || return 0
+  [ "$mode" != up ] || pred=_ta_codex_screen_up
   t=$(_ta_env_seconds TA_READY_TIMEOUT 60)
   deadline=$((SECONDS + t))
   while :; do
     _tui_pane_dead "$sock" "$tgt" && {
       echo "$label: lane '$tgt' pane is dead; nothing typed" >&2; return 2; }
-    _ta_codex_screen_ready "$(_tui_screen "$sock" "$tgt")" && return 0
+    scr=$(_tui_screen "$sock" "$tgt")
+    "$pred" "$scr" && return 0
     [ "$SECONDS" -lt "$deadline" ] || break
     sleep 0.2
   done
-  echo "$label: lane '$tgt' not ready after ${t}s (TA_READY_TIMEOUT): the Codex input placeholder 'Ask Codex to do anything' with no Working line never showed; nothing typed. Inspect: execute.sh capture $tgt --socket $sock" >&2
+  echo "$label: lane '$tgt' not ready after ${t}s (TA_READY_TIMEOUT): the Codex input box never showed (placeholder 'Ask Codex to do anything'$([ "$mode" = up ] || echo ' with no Working line')); nothing typed. Inspect: execute.sh capture $tgt --socket $sock" >&2
   return 1
 }
 
