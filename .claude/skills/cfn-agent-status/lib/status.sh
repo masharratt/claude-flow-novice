@@ -203,7 +203,7 @@ as_send_mail() { # SESSION ADDR KIND BODY
 as_transition() {
   local engine="$1" session="$2" state="$3" detail cwd="${5:-$PWD}"
   local nseq=-1 f now old="" old_state="" old_detail="" seq=0 since last_mail=0 mailed='[]' handoff=false
-  local changed=0 mail="none" key addr kind body tsock="" tpane="" task="${CFN_TASK_ID:-}"
+  local old_upd changed=0 mail="none" key addr kind body tsock="" tpane="" task="${CFN_TASK_ID:-}"
   detail=$(as_detail "$4")
   case " $AS_STATES " in *" $state "*) ;; *) return 0 ;; esac
   as_valid_name "$session" || return 0
@@ -214,6 +214,15 @@ as_transition() {
   if [ -f "$f" ]; then
     old=$(cat "$f" 2>/dev/null)
     old_state=$(jq -r '.state // ""' <<<"$old" 2>/dev/null)
+    # Late detached "working" write (AS_EVENT_EPOCH = hook start): a newer record in
+    # another state (Stop's done/waiting/stuck) wins.
+    if [ "$state" = working ] && [[ "${AS_EVENT_EPOCH:-}" =~ ^[0-9]+$ ]] && [ "$old_state" != working ]; then
+      old_upd=$(jq -r '.updated_epoch // 0' <<<"$old" 2>/dev/null)
+      if [[ "$old_upd" =~ ^[0-9]+$ ]] && [ "$old_upd" -ge "$AS_EVENT_EPOCH" ]; then
+        as_unlock; AS_SET_HANDOFF=0 AS_CLEAR_HANDOFF=0
+        return 0
+      fi
+    fi
     old_detail=$(jq -r '.detail // ""' <<<"$old" 2>/dev/null)
     seq=$(jq -r '.seq // 0' <<<"$old" 2>/dev/null)
     nseq=$(jq -r '.nudged_seq // "null"' <<<"$old" 2>/dev/null)

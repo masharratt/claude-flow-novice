@@ -8,10 +8,30 @@
 #     waiting only when the lane was not already parked; an error banner -> stuck
 #   Stop -> done | waiting | stuck by the last assistant message
 #   StopFailure -> stuck; SessionEnd -> ended
+# UserPromptSubmit / PreToolUse / PostToolUse(Failure) hand off to a detached copy of
+# this script and return at once (CFN_AS_DETACHED=1 marks the copy; CFN_AGENT_STATUS_SYNC=1
+# keeps everything inline for tests).
 # Silent no-op unless CFN_LANE_OWNER is set or CFN_ROLE=worker. Never fails the turn.
 set -u
 SELF_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd -P)"
 payload=$(cat 2>/dev/null) || payload=""
+
+# Fast path, before status.sh and jq: ungated calls exit here; hot events re-run this
+# script detached so a slow status write (load, lock, disk) never delays or refuses a
+# tool call. AS_EVENT_EPOCH carries the event time so as_transition can drop a late
+# "working" write that a newer Stop already superseded.
+{ [ -n "${CFN_LANE_OWNER:-}" ] || [ "${CFN_ROLE:-}" = worker ]; } || exit 0
+if [ "${CFN_AS_DETACHED:-0}" != 1 ] && [ "${CFN_AGENT_STATUS_SYNC:-0}" != 1 ] \
+  && [[ "$payload" =~ \"hook_event_name\"[[:space:]]*:[[:space:]]*\"([A-Za-z]+)\" ]]; then
+  case "${BASH_REMATCH[1]}" in
+    UserPromptSubmit|PreToolUse|PostToolUse|PostToolUseFailure)
+      if [[ "${CFN_AGENT_STATUS_NOW:-}" =~ ^[0-9]+$ ]]; then ev_epoch="$CFN_AGENT_STATUS_NOW"; else ev_epoch=$(date +%s); fi
+      launcher=(nohup); command -v setsid >/dev/null 2>&1 && launcher=(setsid)
+      printf '%s' "$payload" | CFN_AS_DETACHED=1 AS_EVENT_EPOCH="$ev_epoch" \
+        "${launcher[@]}" bash "${BASH_SOURCE[0]}" >/dev/null 2>&1 &
+      exit 0 ;;
+  esac
+fi
 # shellcheck source=../lib/status.sh
 . "$SELF_DIR/../lib/status.sh" || exit 0
 as_gate || exit 0

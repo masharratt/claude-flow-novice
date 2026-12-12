@@ -32,7 +32,7 @@ Session name: MAILBOX_SESSION, else CFN_AGENT_SESSION, else `<engine>-<first 8 o
 - Mail on a change to waiting/stuck (kind ask) or done/ended (kind fyi), sent as the lane (MAILBOX_SESSION) through `$HOME/.claude/skills/cfn-mailbox/mailbox.sh`. Body: session, engine, state, detail, cwd, task, and one answer command (tmux send-keys for a local pane, else a mailbox send). Back to working mails nothing.
 - Dedupe: one (session, state, detail) pair never mails twice. Flap guard: at most one mail per FLAP_SECS (60) per session; the skipped one is logged as suppressed-flap.
 - `CFN_TASK_ID` set: `cfn-tasks evidence <id> agent_state=<state>` on every state change (best effort).
-- Mail and evidence run in the background; the hook itself writes one file and one line.
+- Mail and evidence run in the background; the hook itself writes one file and one line. On UserPromptSubmit, PreToolUse and PostToolUse(Failure) the Claude hook gates inline, then re-runs itself detached (`CFN_AS_DETACHED=1`, `AS_EVENT_EPOCH`) and returns at once, so a slow write never delays a tool call; `as_transition` drops a late detached "working" write that a newer Stop record supersedes. `CFN_AGENT_STATUS_SYNC=1` keeps it inline.
 
 ## Hook registration (not installed by this skill)
 

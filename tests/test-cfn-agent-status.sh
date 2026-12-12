@@ -305,7 +305,7 @@ run_hook "$H_CLAUDE" '{"hook_event_name":"UserPromptSubmit","session_id":"s8","c
 check_eq "oversize events.jsonl rotated to .1" "$( [ -f "$SD/events.jsonl.1" ] && echo yes)" "yes"
 check_eq "new events.jsonl holds one line" "$(wc -l < "$SD/events.jsonl" | tr -d ' ')" "1"
 t0=$(date +%s)
-printf '%s' '{"hook_event_name":"SessionEnd","session_id":"s8","cwd":"/tmp"}' | env -u CFN_AGENT_STATUS_SYNC FAKE_MAIL_SLEEP=4 MAILBOX_SESSION=lane-r CFN_LANE_OWNER=boss bash "$H_CLAUDE"
+printf '%s' '{"hook_event_name":"SessionEnd","session_id":"s8","cwd":"/tmp"}' | env CFN_AGENT_STATUS_SYNC=0 FAKE_MAIL_SLEEP=4 MAILBOX_SESSION=lane-r CFN_LANE_OWNER=boss bash "$H_CLAUDE"
 t1=$(date +%s)
 check_eq "hook returns under 2 s while the mail send is slow (backgrounded)" "$([ $((t1 - t0)) -lt 2 ] && echo yes || echo "no ($((t1 - t0)) s)")" "yes"
 check_eq "state written before the mail" "$(field lane-r .state)" "ended"
@@ -339,6 +339,33 @@ out=$(bash -c "$fn"'
 _SPAWN_MB_NAME=proj-ws01 _SPAWN_MB_MASTER=michael/s/proj-master _SPAWN_MB_WS=WS01
 unset CFN_TASK_ID; _spawn_mb_exports proj-ws01 /c /q')
 check_lacks "no CFN_TASK_ID when unset" "$out" "CFN_TASK_ID"
+
+echo "== claude: hot events write detached"
+SLOW="$TEST_TMP/slowbin"; mkdir -p "$SLOW"
+REAL_JQ=$(command -v jq)
+printf '#!/usr/bin/env bash\nsleep 0.3\nexec "%s" "$@"\n' "$REAL_JQ" > "$SLOW/jq"; chmod +x "$SLOW/jq"
+ms() { date +%s%N | cut -b1-13; }
+PRE='{"hook_event_name":"PreToolUse","session_id":"s9","cwd":"/tmp","tool_name":"Bash","tool_input":{"command":"ls"}}'
+t0=$(ms)
+run_hook "$H_CLAUDE" "$PRE" MAILBOX_SESSION=lane-d CFN_LANE_OWNER=michael/s/boss PATH="$SLOW:$PATH" CFN_AGENT_STATUS_SYNC=0
+t1=$(ms)
+[ $((t1 - t0)) -lt 1000 ] && pass "gated PreToolUse returns in under 1 s with a slow jq" || fail "gated PreToolUse returns in under 1 s with a slow jq" "took $((t1 - t0)) ms"
+st=""; for _ in $(seq 1 75); do st=$(field lane-d .state); [ "$st" = working ] && break; sleep 0.2; done
+check_eq "detached write reaches working" "$st" "working"
+t0=$(ms)
+run_hook "$H_CLAUDE" "$PRE" MAILBOX_SESSION=lane-u PATH="$SLOW:$PATH" CFN_AGENT_STATUS_SYNC=0
+t1=$(ms)
+[ $((t1 - t0)) -lt 500 ] && pass "ungated call returns in under 0.5 s with a slow jq" || fail "ungated call returns in under 0.5 s with a slow jq" "took $((t1 - t0)) ms"
+check_eq "ungated call writes nothing" "$(field lane-u .state)" ""
+
+echo "== claude: stale detached working write is skipped"
+run_hook "$H_CLAUDE" '{"hook_event_name":"Stop","session_id":"s8","cwd":"/tmp","last_assistant_message":"All 12 tests pass.\nREADY"}' MAILBOX_SESSION=lane-g CFN_LANE_OWNER=michael/s/boss
+check_eq "setup: lane-g is done" "$(field lane-g .state)" "done"
+PRE8='{"hook_event_name":"PreToolUse","session_id":"s8","cwd":"/tmp","tool_name":"Bash","tool_input":{"command":"ls"}}'
+run_hook "$H_CLAUDE" "$PRE8" MAILBOX_SESSION=lane-g CFN_LANE_OWNER=michael/s/boss AS_EVENT_EPOCH=$((NOW - 1)) CFN_AS_DETACHED=1
+check_eq "older detached working write leaves done" "$(field lane-g .state)" "done"
+run_hook "$H_CLAUDE" "$PRE8" MAILBOX_SESSION=lane-g CFN_LANE_OWNER=michael/s/boss
+check_eq "same call without AS_EVENT_EPOCH moves to working" "$(field lane-g .state)" "working"
 
 echo
 echo "cfn-agent-status: $PASS passed, $FAIL failed"
