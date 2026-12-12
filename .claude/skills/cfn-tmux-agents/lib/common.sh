@@ -46,10 +46,25 @@ _ta_has() {
   tmux -L "$1" has-session -t "=$2" 2>/dev/null
 }
 
-# _ta_find_sock NAME — echo the socket NAME lives on: the forced socket, else
+# _ta_tgt NAME — exact tmux target for pane/window/session-option commands
+# (send-keys, capture-pane, display-message, set-option, show-options). Without
+# the =, tmux falls back to a PREFIX match when NAME is absent, so a command for
+# rev-lane-x hit rev-lane-x-r2. "=NAME:" is the form tmux 3.4 accepts for every
+# such command. has-session and kill-session take "=NAME" (no colon) directly.
+_ta_tgt() {
+  printf '=%s:' "$1"
+}
+
+# _ta_find_sock NAME — echo the socket NAME lives on: the forced socket (when
+# NAME is exactly on it), else
 # its per-lane socket, else the legacy one. rc 1 when it is on neither.
 _ta_find_sock() {
-  if [ "$TA_FORCED" = 1 ]; then printf '%s\n' "$TA_SOCK"; return 0; fi
+  # A forced socket still needs the exact name: with it absent, the callers'
+  # tmux -t would otherwise reach a longer lane (rev-lane-x-r2) on that socket.
+  if [ "$TA_FORCED" = 1 ]; then
+    _ta_has "$TA_SOCK" "$1" || return 1
+    printf '%s\n' "$TA_SOCK"; return 0
+  fi
   local lane; lane=$(_ta_lane_sock "$1")
   if _ta_has "$lane" "$1"; then printf '%s\n' "$lane"; return 0; fi
   if _ta_has "$TA_LEGACY_SOCK" "$1"; then printf '%s\n' "$TA_LEGACY_SOCK"; return 0; fi
@@ -134,8 +149,8 @@ _ta_pane_wait() {
   local max=$((timeout * 5))
   while [ "$i" -lt "$max" ]; do
     # a dead pane (kept by remain-on-exit) will never match: stop polling
-    [ "$(tmux -L "$sock" display-message -p -t "$tgt" '#{pane_dead}' 2>/dev/null || echo 1)" = 1 ] && return 1
-    line=$(tmux -L "$sock" capture-pane -p -t "$tgt" 2>/dev/null \
+    [ "$(tmux -L "$sock" display-message -p -t "$(_ta_tgt "$tgt")" '#{pane_dead}' 2>/dev/null || echo 1)" = 1 ] && return 1
+    line=$(tmux -L "$sock" capture-pane -p -t "$(_ta_tgt "$tgt")" 2>/dev/null \
       | sed -e 's/\r$//' -e 's/[[:space:]]*$//' -e '/^$/d' \
       | grep -v -E -- 'exec |--model |send-keys|^unset |cfn-spawn-launch' \
       | grep -E -- "$re" || true)
@@ -153,7 +168,7 @@ _ta_pane_wait() {
 # _ta_pane_raw SOCK TARGET LINES — lightly cleaned pane tail for humans:
 # CR and trailing space stripped, blanks kept for context.
 _ta_pane_raw() {
-  tmux -L "$1" capture-pane -p -t "$2" 2>/dev/null \
+  tmux -L "$1" capture-pane -p -t "$(_ta_tgt "$2")" 2>/dev/null \
     | sed -e 's/\r$//' -e 's/[[:space:]]*$//' \
     | tail -n "${3:-40}"
 }
@@ -314,7 +329,7 @@ _ta_shebang_interp() {
 # a landing check with bounded Enter retries (long text becomes a paste block
 # that needs a second Enter). rc 0 submitted, 1 tmux failure, 2 never submitted.
 _ta_send_followup() {
-  tui_send_followup "$1" "$2" "$3"
+  tui_send_followup "$1" "$(_ta_tgt "$2")" "$3"
 }
 
 # _ta_gate_cleared SOCK TARGET LINE — after a startup-modal key, wait (up to
@@ -323,7 +338,7 @@ _ta_send_followup() {
 _ta_gate_cleared() {
   local i
   for ((i = 0; i < 20; i++)); do
-    tmux -L "$1" capture-pane -p -t "$2" 2>/dev/null \
+    tmux -L "$1" capture-pane -p -t "$(_ta_tgt "$2")" 2>/dev/null \
       | sed -e 's/\r$//' -e 's/[[:space:]]*$//' | grep -Fxq -- "$3" || return 0
     sleep 0.2
   done
@@ -336,11 +351,11 @@ _ta_gate_cleared() {
 # "continue" would hide the broken config (BUG glm-settings-error-stall).
 _ta_settings_error_exit() {
   local scr f
-  scr=$(tmux -L "$1" capture-pane -p -t "$2" 2>/dev/null | sed -e 's/\r$//' -e 's/[[:space:]]*$//' -e '/^$/d' || true)
+  scr=$(tmux -L "$1" capture-pane -p -t "$(_ta_tgt "$2")" 2>/dev/null | sed -e 's/\r$//' -e 's/[[:space:]]*$//' -e '/^$/d' || true)
   f=$(tui_settings_error "$scr" || true)
   echo "spawn: $2: Claude Code stopped at a Settings Error screen for ${f:-an unnamed settings file} (unreadable settings file; a zai-fence mask that is not a regular file shows this). Not answered; fix the file and respawn. Screen:" >&2
   printf '%s\n' "${scr:-(pane empty or gone)}" | tail -n 12 >&2
-  tmux -L "$1" kill-session -t "$2" 2>/dev/null || true
+  tmux -L "$1" kill-session -t "=$2" 2>/dev/null || true
   exit 68
 }
 
@@ -367,9 +382,9 @@ _ta_codex_screen_up() {
 # command name.
 _ta_lane_kind() {
   local k
-  k=$(tmux -L "$1" show-options -qv -t "$2" @ta_kind 2>/dev/null || true)
+  k=$(tmux -L "$1" show-options -qv -t "$(_ta_tgt "$2")" @ta_kind 2>/dev/null || true)
   if [ -z "$k" ]; then
-    k=$(tmux -L "$1" display-message -p -t "$2" '#{pane_current_command}' 2>/dev/null || true)
+    k=$(tmux -L "$1" display-message -p -t "$(_ta_tgt "$2")" '#{pane_current_command}' 2>/dev/null || true)
     case "$k" in *codex*) k=codex ;; *) k="" ;; esac
   fi
   printf '%s' "$k"
@@ -388,9 +403,9 @@ _ta_wait_ready() {
   t=$(_ta_env_seconds TA_READY_TIMEOUT 60)
   deadline=$((SECONDS + t))
   while :; do
-    _tui_pane_dead "$sock" "$tgt" && {
+    _tui_pane_dead "$sock" "$(_ta_tgt "$tgt")" && {
       echo "$label: lane '$tgt' pane is dead; nothing typed" >&2; return 2; }
-    scr=$(_tui_screen "$sock" "$tgt")
+    scr=$(_tui_screen "$sock" "$(_ta_tgt "$tgt")")
     "$pred" "$scr" && return 0
     [ "$SECONDS" -lt "$deadline" ] || break
     sleep 0.2

@@ -452,14 +452,14 @@ cmd_spawn() {
   fi
   # Keep a pane that dies before its banner, so its error text and exit
   # status can be printed; switched off again once the banner shows.
-  tmux -L "$TA_SOCK" set-option -w -t "$name" remain-on-exit on 2>/dev/null || true
+  tmux -L "$TA_SOCK" set-option -w -t "$(_ta_tgt "$name")" remain-on-exit on 2>/dev/null || true
   # Remember the engine kind so `send` can wait for the Codex ready marker.
-  [ "$bin_kind" != codex ] || tmux -L "$TA_SOCK" set-option -t "$name" @ta_kind codex 2>/dev/null || true
-  if ! tmux -L "$TA_SOCK" send-keys -t "$name" -l "$CFN_SPAWN_LAUNCH_LINE"; then
+  [ "$bin_kind" != codex ] || tmux -L "$TA_SOCK" set-option -t "$(_ta_tgt "$name")" @ta_kind codex 2>/dev/null || true
+  if ! tmux -L "$TA_SOCK" send-keys -t "$(_ta_tgt "$name")" -l "$CFN_SPAWN_LAUNCH_LINE"; then
     [ -z "$CFN_SPAWN_ENV_DIR" ] || rm -rf "$CFN_SPAWN_ENV_DIR"
     _ta_die 66 "spawn: could not reach pane $name (session died at launch?)"
   fi
-  tmux -L "$TA_SOCK" send-keys -t "$name" Enter
+  tmux -L "$TA_SOCK" send-keys -t "$(_ta_tgt "$name")" Enter
 
   # Startup gates before the banner poll. Modals can chain (Code Mode, then
   # bypass-permissions accept, then folder trust), so poll in a loop: one
@@ -494,13 +494,13 @@ cmd_spawn() {
         _ta_settings_error_exit "$TA_SOCK" "$name"
         ;;
       *Update\ available*|*Press\ enter*)
-        tmux -L "$TA_SOCK" send-keys -t "$name" -l "2"
+        tmux -L "$TA_SOCK" send-keys -t "$(_ta_tgt "$name")" -l "2"
         sleep 0.3
-        tmux -L "$TA_SOCK" send-keys -t "$name" Enter
+        tmux -L "$TA_SOCK" send-keys -t "$(_ta_tgt "$name")" Enter
         ;;
       *No,\ start\ without\ it*)
         sleep "${TMUX_AGENTS_TRUST_SETTLE:-1.5}"  # TUI draws the modal before it reads keys
-        tmux -L "$TA_SOCK" send-keys -t "$name" Escape
+        tmux -L "$TA_SOCK" send-keys -t "$(_ta_tgt "$name")" Escape
         ;;
       *)
         if [ -n "$trust_keys" ]; then
@@ -509,7 +509,7 @@ cmd_spawn() {
           # sight were lost live (2026-10-12) and the prompt sat until the
           # banner timeout. TMUX_AGENTS_TRUST_SETTLE (seconds) tunes the wait.
           sleep "${TMUX_AGENTS_TRUST_SETTLE:-1.5}"
-          tmux -L "$TA_SOCK" send-keys -t "$name" ${trust_keys//,/ }
+          tmux -L "$TA_SOCK" send-keys -t "$(_ta_tgt "$name")" ${trust_keys//,/ }
         fi
         ;;
     esac
@@ -529,9 +529,9 @@ cmd_spawn() {
     local fence_deadline fence_scr
     fence_deadline=$((SECONDS + $(_ta_env_seconds TMUX_AGENTS_FENCE_TIMEOUT 900)))
     while [ -z "$banner_line" ] && [ "$SECONDS" -lt "$fence_deadline" ] \
-          && [ "$(tmux -L "$TA_SOCK" display-message -p -t "$name" '#{pane_dead}' 2>/dev/null || echo 1)" != 1 ] \
-          && tmux -L "$TA_SOCK" capture-pane -p -S -200 -t "$name" 2>/dev/null | grep -q 'zai-fence: checking'; do
-      fence_scr=$(tmux -L "$TA_SOCK" capture-pane -p -t "$name" 2>/dev/null | sed -e 's/\r$//' || true)
+          && [ "$(tmux -L "$TA_SOCK" display-message -p -t "$(_ta_tgt "$name")" '#{pane_dead}' 2>/dev/null || echo 1)" != 1 ] \
+          && tmux -L "$TA_SOCK" capture-pane -p -S -200 -t "$(_ta_tgt "$name")" 2>/dev/null | grep -q 'zai-fence: checking'; do
+      fence_scr=$(tmux -L "$TA_SOCK" capture-pane -p -t "$(_ta_tgt "$name")" 2>/dev/null | sed -e 's/\r$//' || true)
       tui_settings_error "$fence_scr" >/dev/null && _ta_settings_error_exit "$TA_SOCK" "$name"
       if tui_blocking_menu "$fence_scr"; then
         echo "spawn: $name: the engine shows a menu waiting for a choice (not a known startup gate); not answering it." >&2
@@ -547,14 +547,14 @@ cmd_spawn() {
     # tmux 3.4 leaves #{pane_dead_status} empty here, so the status comes
     # from its "Pane is dead (status N, ...)" marker line.
     local pane_raw pane_tail dead_status=""
-    pane_raw=$(tmux -L "$TA_SOCK" capture-pane -p -S -200 -t "$name" 2>/dev/null \
+    pane_raw=$(tmux -L "$TA_SOCK" capture-pane -p -S -200 -t "$(_ta_tgt "$name")" 2>/dev/null \
       | sed -e 's/\r$//' -e 's/[[:space:]]*$//' -e '/^$/d' || true)
     pane_tail=$(printf '%s\n' "$pane_raw" | grep -v '^Pane is dead' | tail -n 10 || true)
-    if [ "$(tmux -L "$TA_SOCK" display-message -p -t "$name" '#{pane_dead}' 2>/dev/null || true)" = 1 ]; then
+    if [ "$(tmux -L "$TA_SOCK" display-message -p -t "$(_ta_tgt "$name")" '#{pane_dead}' 2>/dev/null || true)" = 1 ]; then
       dead_status=$(printf '%s\n' "$pane_raw" | sed -n 's/^Pane is dead (status \([0-9]*\).*/\1/p' | tail -n 1)
       # tmux can lose the status (child never reaped, no marker line): read it
       # from the zombie pane process instead. See _ta_zombie_exit_status.
-      [ -n "$dead_status" ] || dead_status=$(_ta_zombie_exit_status "$(tmux -L "$TA_SOCK" display-message -p -t "$name" '#{pane_pid}' 2>/dev/null || true)" || true)
+      [ -n "$dead_status" ] || dead_status=$(_ta_zombie_exit_status "$(tmux -L "$TA_SOCK" display-message -p -t "$(_ta_tgt "$name")" '#{pane_pid}' 2>/dev/null || true)" || true)
       echo "spawn: $name: engine exited with status ${dead_status:-unknown} before its banner; last pane lines:" >&2
     else
       echo "spawn: $name: no banner match within ${banner_timeout}s (regex: $banner_re); last pane lines:" >&2
@@ -568,11 +568,11 @@ cmd_spawn() {
         --name "$name" --engine "$engine" --tail-file "$tail_file" >/dev/null 2>&1 || true
       rm -f "$tail_file"
     fi
-    tmux -L "$TA_SOCK" kill-session -t "$name" 2>/dev/null || true
+    tmux -L "$TA_SOCK" kill-session -t "=$name" 2>/dev/null || true
     _ta_reap_lane_sock "$TA_SOCK" "$name"
     exit 68
   fi
-  tmux -L "$TA_SOCK" set-option -w -t "$name" remain-on-exit off 2>/dev/null || true
+  tmux -L "$TA_SOCK" set-option -w -t "$(_ta_tgt "$name")" remain-on-exit off 2>/dev/null || true
   local sbx_note=""
   [ -z "$outbox" ] || sbx_note=" sandbox=$([ "$_TA_SBX_ON" = 1 ] && echo on || echo OFF) outbox=$outbox"
   [ -z "$sbx_q" ] || [ "$fenced" = 0 ] || sbx_note=" sandbox=fence"
@@ -639,7 +639,7 @@ cmd_send() {
     esac
   done
   [ -n "$name" ] && [ -n "$text" ] || _ta_die 64 "usage: execute.sh send NAME TEXT..."
-  _ta_use_lane "$name" && tmux -L "$TA_SOCK" has-session -t "$name" 2>/dev/null \
+  _ta_use_lane "$name" && tmux -L "$TA_SOCK" has-session -t "=$name" 2>/dev/null \
     || _ta_die 65 "send: no session '$name' on ${TA_WHERE:-socket $TA_SOCK}"
   local src=0 wrc=0
   _ta_wait_ready "$TA_SOCK" "$name" "$(_ta_lane_kind "$TA_SOCK" "$name")" send up || wrc=$?
@@ -663,7 +663,7 @@ cmd_status() {
     if ! _ta_use_lane "$name" && tmux -L "$TA_LEGACY_SOCK" ls >/dev/null 2>&1; then
       TA_SOCK="$TA_LEGACY_SOCK"
     fi
-    err=$(tmux -L "$TA_SOCK" has-session -t "$name" 2>&1) || rc=$?
+    err=$(tmux -L "$TA_SOCK" has-session -t "=$name" 2>&1) || rc=$?
     local here="$TA_SOCK"; TA_SOCK="$saved"
     if [ "$rc" -eq 0 ]; then
       echo "$name: alive (socket $here)"
@@ -700,7 +700,7 @@ cmd_capture() {
   done
   [ -n "$name" ] || _ta_die 64 "usage: execute.sh capture NAME [--lines N]"
   [[ "$lines" =~ ^[0-9]+$ ]] || _ta_die 64 "capture: --lines expects a number"
-  _ta_use_lane "$name" && tmux -L "$TA_SOCK" has-session -t "$name" 2>/dev/null \
+  _ta_use_lane "$name" && tmux -L "$TA_SOCK" has-session -t "=$name" 2>/dev/null \
     || _ta_die 65 "capture: no session '$name' on ${TA_WHERE:-socket $TA_SOCK}"
   _ta_pane_raw "$TA_SOCK" "$name" "$lines"
 }
@@ -748,8 +748,8 @@ cmd_kill() {
   fi
   local name="${1:-}"
   [ -n "$name" ] || _ta_die 64 "usage: execute.sh kill NAME | kill --all"
-  _ta_use_lane "$name" && tmux -L "$TA_SOCK" kill-session -t "$name" 2>/dev/null \
-    || _ta_die 65 "kill: no session '$name' on ${TA_WHERE:-socket $TA_SOCK}"
+  _ta_use_lane "$name" && tmux -L "$TA_SOCK" kill-session -t "=$name" 2>/dev/null \
+    || _ta_die 65 "kill: no session '$name' on ${TA_WHERE:-socket $TA_SOCK} (already gone)"
   _ta_reap_lane_sock "$TA_SOCK" "$name"
   # On a shared socket (legacy tmux-agents or a forced one) tmux exits when its
   # last session closes (exit-empty). Say so: on 2026-12-08 a routine kill of
@@ -792,7 +792,7 @@ cmd_watch() {
   [[ "$interval" =~ ^[0-9]+(\.[0-9]+)?$ ]] || _ta_die 64 "watch: --interval expects seconds"
   local mb="${HOME:-}/.claude/skills/cfn-mailbox/mailbox.sh"
   [ -x "$mb" ] || _ta_die 66 "watch: mailbox not found or not executable: $mb"
-  _ta_use_lane "$name" && tmux -L "$TA_SOCK" has-session -t "$name" 2>/dev/null \
+  _ta_use_lane "$name" && tmux -L "$TA_SOCK" has-session -t "=$name" 2>/dev/null \
     || _ta_die 65 "watch: no session '$name' on ${TA_WHERE:-socket $TA_SOCK}"
 
   if [ "$detach" = 1 ]; then
@@ -820,10 +820,10 @@ cmd_watch() {
         echo "watch $name: result written ($result), done"; return 0
       fi
     fi
-    if ! tmux -L "$TA_SOCK" has-session -t "$name" 2>/dev/null || _tui_pane_dead "$TA_SOCK" "$name"; then
+    if ! tmux -L "$TA_SOCK" has-session -t "=$name" 2>/dev/null || _tui_pane_dead "$TA_SOCK" "$(_ta_tgt "$name")"; then
       echo "watch $name: session ended"; return 0
     fi
-    scr=$(_tui_screen "$TA_SOCK" "$name")
+    scr=$(_tui_screen "$TA_SOCK" "$(_ta_tgt "$name")")
     sum=$(printf '%s' "$scr" | cksum)
     if tui_busy "$scr" || [ "$sum" != "$last" ]; then
       idle_since=$SECONDS; last="$sum"
