@@ -443,10 +443,11 @@ _spawn_launch_one(){
   # screen to clear, poll again; stop at the banner. Keys are sent only when a
   # prompt actually shows (registry trust_keys is a comma list, "Down,Enter";
   # send-keys wants them as separate words).
-  # - codex-cli update modal ("Update available ... Press enter to
-  #   continue"): bare Enter would pick "1. Update now" = a surprise
-  #   npm install -g, so send "2" (Skip) then Enter (measured live,
-  #   codex-cli 0.153.4, 2026-09-10).
+  # - codex-cli update modal ("Update available ... enter continue · esc
+  #   skip"): Enter would pick "1. Update now" = a surprise npm install -g.
+  #   Wait for the TUI to read keys, then Escape only. BUG
+  #   codex-update-at-launch (2026-12-13, 0.177.1): "2" then Enter lost the
+  #   "2" and updated; a lost Escape just leaves the modal for the next round.
   # - Claude Code "Code Mode (experimental)" opt-in (2.1.325, 2026-11-16):
   #   "No, start without it / Yes, turn on Code Mode ... Esc to start without
   #   it". Escape always means "start without", whichever row is selected.
@@ -465,9 +466,8 @@ _spawn_launch_one(){
     fi
     case "$gate_line" in
       *Update\ available*|*Press\ enter*)
-        _spawn_tmux -L "$sock" send-keys -t "$sname" -l "2"
-        sleep 0.3
-        _spawn_tmux -L "$sock" send-keys -t "$sname" Enter
+        sleep "${FLEET_TRUST_SETTLE:-1.5}"  # TUI draws the modal before it reads keys
+        _spawn_tmux -L "$sock" send-keys -t "$sname" Escape
         ;;
       *No,\ start\ without\ it*)
         sleep "${FLEET_TRUST_SETTLE:-1.5}"  # TUI draws the modal before it reads keys

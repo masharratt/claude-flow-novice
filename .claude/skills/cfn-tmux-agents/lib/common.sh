@@ -210,14 +210,16 @@ _ta_codex_flag_check() {
 # (it implies on-request), then appends one "--ask-for-approval never". The
 # caller's sandbox (-s/--sandbox/sandbox_mode override) is kept; without one
 # it adds --sandbox workspace-write. --dangerously-bypass-approvals-and-sandbox
-# is left as is and nothing is added (codex rejects it combined with -a/-s).
+# is left as is and no -a/-s is added (codex rejects it combined with -a/-s).
+# Always appends "-c check_for_update_on_startup=false" and drops a caller's
+# own value (BUG codex-update-at-launch, 2026-12-13).
 _ta_codex_force_args() {
   local -a keep=()
   local w sandbox=0 bypass=0 skip=0 cfg=0
   for w in "$@"; do
     if [ "$skip" = 1 ]; then skip=0; continue; fi
     if [ "$cfg" = 1 ]; then
-      case "$w" in approval_policy*) cfg=0; unset 'keep[-1]'; continue ;; esac
+      case "$w" in approval_policy*|check_for_update_on_startup*) cfg=0; unset 'keep[-1]'; continue ;; esac
       cfg=0; keep+=("$w"); continue
     fi
     case "$w" in
@@ -225,6 +227,7 @@ _ta_codex_force_args() {
       -a=*|-a?*|--ask-for-approval=*|--full-auto) continue ;;
       -c|--config) cfg=1; keep+=("$w"); continue ;;
       --config=approval_policy*|-capproval_policy*) continue ;;
+      --config=check_for_update_on_startup*|-ccheck_for_update_on_startup*) continue ;;
       -s|--sandbox|-s?*|--sandbox=*|--config=sandbox_mode*) sandbox=1 ;;
       --dangerously-bypass-approvals-and-sandbox) bypass=1 ;;
     esac
@@ -235,6 +238,9 @@ _ta_codex_force_args() {
     [ "$sandbox" = 1 ] || out+=(--sandbox workspace-write)
     out+=(--ask-for-approval never)
   fi
+  # BUG codex-update-at-launch (2026-12-13): no startup update check, so the
+  # "Update now" modal never shows; a caller's own setting is dropped above.
+  out+=(-c check_for_update_on_startup=false)
   printf '%s\n' "${out[@]}"
 }
 

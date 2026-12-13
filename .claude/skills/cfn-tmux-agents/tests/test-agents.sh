@@ -189,13 +189,17 @@ assert_out_has "w2" "list shows w2" "$EXE" list --socket "$SOCK"
 assert_rc 0 "kill --all exits 0" "$EXE" kill --all --socket "$SOCK"
 assert_rc_ne 0 "list after kill --all is nonzero/empty" "$EXE" list --socket "$SOCK"
 
-# 14. startup modal gate: codex-cli update modal is dismissed with "2" (Skip),
-# never Enter (Enter picks "Update now" = surprise npm -g install). Measured
-# live 2026-09-10 on codex-cli 0.153.4.
-OUT=$("$EXE" spawn m1 --socket "$SOCK" --bin "$SKILL_DIR/tests/fake-engine-modal.sh" \
+# 14. startup modal gate: codex-cli update modal is dismissed without ever
+# sending Enter (Enter picks "Update now" = surprise npm -g install).
+# BUG codex-update-at-launch (2026-12-13, MDTWII art desk, codex 0.177.1):
+# the spawner sent "2" then Enter; the TUI lost the "2" and read the Enter,
+# so codex-render lanes ran npm install -g and died (spawn 69). The fake loses
+# the first key it gets, so any Enter in the dismissal turns this red.
+OUT=$(TMUX_AGENTS_TRUST_SETTLE=0.2 "$EXE" spawn m1 --socket "$SOCK" --bin "$SKILL_DIR/tests/fake-engine-modal.sh" \
   --banner-regex 'AGENTS-TEST-BANNER' --cwd /tmp 2>&1) \
   && ok "modal engine spawn exits 0" || bad "modal engine spawn fails: $OUT"
-case "$OUT" in *modal-cleared*) ok "modal dismissed with 2, banner reached" ;; *) bad "modal not dismissed: $OUT" ;; esac
+case "$OUT" in *modal-cleared*) ok "modal dismissed, banner reached" ;; *) bad "modal not dismissed: $OUT" ;; esac
+case "$OUT" in *Updating*) bad "spawn picked Update now: $OUT" ;; *) ok "spawn never picked Update now" ;; esac
 "$EXE" kill m1 --socket "$SOCK" >/dev/null 2>&1 || true
 
 # 15. codex delegation gate: codex engine requires a literal codex=true line
@@ -229,14 +233,14 @@ case "$L" in *untrusted*) bad "codex = form approval kept: $L" ;; *"--ask-for-ap
 L=$(cxargs --args "-c approval_policy=on-request --config=approval_policy=untrusted -c model=x")
 case "$L" in *approval_policy*|*on-request*|*untrusted*) bad "codex config approval_policy kept: $L" ;; *"-c model=x"*"--ask-for-approval never"*) ok "codex approval_policy overrides stripped, other -c kept" ;; *) bad "codex -c: $L" ;; esac
 L=$(cxargs)
-[ "$L" = "# codex args: --sandbox workspace-write --ask-for-approval never" ] && ok "codex no --args stays registry default" || bad "codex default: $L"
+[ "$L" = "# codex args: --sandbox workspace-write --ask-for-approval never -c check_for_update_on_startup=false" ] && ok "codex no --args stays registry default" || bad "codex default: $L"
 L=$(cxargs --args "--cd /tmp/x")
 case "$L" in *"--cd /tmp/x"*"--sandbox workspace-write"*"--ask-for-approval never"*) ok "codex --cd keeps never and workspace-write" ;; *) bad "codex --cd: $L" ;; esac
 L=$(cxargs --args "-a never -a on-request --full-auto")
 [ "$(cx_count "$L" 'never')" = 1 ] && case "$L" in *on-request*|*full-auto*) false ;; *) true ;; esac \
   && ok "codex repeated -a and --full-auto collapse to one never" || bad "codex repeated: $L"
 L=$(cxargs --args "--dangerously-bypass-approvals-and-sandbox")
-[ "$L" = "# codex args: --dangerously-bypass-approvals-and-sandbox" ] && ok "codex bypass flag left as is" || bad "codex bypass: $L"
+[ "$L" = "# codex args: --dangerously-bypass-approvals-and-sandbox -c check_for_update_on_startup=false" ] && ok "codex bypass flag left as is" || bad "codex bypass: $L"
 OUT=$("$EXE" spawn cxa --socket "$SOCK" --engine codex --cwd "$PROJ_ROOT" --dry-run --args "-s danger-full-access -a on-request" 2>&1)
 case "$OUT" in *"exec "*"-s danger-full-access"*"--ask-for-approval never"*) ok "codex pane command carries the final args" ;; *) bad "codex pane cmd: $OUT" ;; esac
 
@@ -893,6 +897,15 @@ case "$CR_OUT" in *"# codex args: --sandbox danger-full-access --ask-for-approva
 CR_OUT=$("$EXE" spawn cr1 --socket "$SOCK" --engine codex-render --cwd "$CRP" --args "--sandbox danger-full-access -a on-request" --dry-run 2>&1) || true
 case "$CR_OUT" in *"on-request"*) bad "codex-render --args approval override survived" ;; *"--ask-for-approval never"*) ok "codex-render --args cannot restore approval prompts" ;; *) bad "codex-render override dry-run: ${CR_OUT:0:300}" ;; esac
 printf 'x\n' > "$CRN/CLAUDE.md"
+# BUG codex-update-at-launch: every codex lane starts with the update check off,
+# so the update modal never shows (live 0.177.1: -c key accepted, no modal).
+for E in codex codex-render; do
+  L=$("$EXE" spawn cu1 --socket "$SOCK" --engine "$E" --cwd "$CRP" --dry-run 2>&1 | grep '^# codex args:' || true)
+  N=$(printf '%s' "$L" | grep -o 'check_for_update_on_startup=false' | wc -l | tr -d ' ')
+  [ "$N" = 1 ] && ok "$E args turn the update check off once" || bad "$E update check: '$L'"
+done
+L=$("$EXE" spawn cu2 --socket "$SOCK" --engine codex --cwd "$CRP" --args "-c check_for_update_on_startup=true" --dry-run 2>&1 | grep '^# codex args:' || true)
+case "$L" in *"=true"*) bad "caller re-enabled the update check: '$L'" ;; *"check_for_update_on_startup=false"*) ok "--args cannot re-enable the update check" ;; *) bad "update check override: '$L'" ;; esac
 RC=0; "$EXE" spawn cr2 --socket "$SOCK" --engine codex-render --cwd "$CRN" --dry-run >/dev/null 2>&1 || RC=$?
 [ "$RC" -eq 66 ] && ok "codex-render refused (66) without codex=true" || bad "codex-render gate rc=$RC"
 cfn_safe_rm_tmp "$CRP"; cfn_safe_rm_tmp "$CRN"

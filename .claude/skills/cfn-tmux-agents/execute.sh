@@ -466,9 +466,13 @@ cmd_spawn() {
   # poll over every known gate AND the banner; dispatch on the matched line,
   # send the safe key, wait for that screen to clear, poll again. Keys are
   # sent only when a prompt actually shows. Stops at the banner.
-  # - codex-cli update modal ("Update available ... Press enter to
-  #   continue"): Enter would pick "1. Update now" (surprise npm -g
-  #   install), so send "2" (Skip) then Enter. Measured live on 0.153.4.
+  # - codex-cli update modal ("Update available ... enter continue · esc
+  #   skip"): Enter would pick "1. Update now" (surprise npm -g install).
+  #   Wait for the TUI to read keys, then send Escape only. BUG
+  #   codex-update-at-launch (2026-12-13, 0.177.1): "2" then Enter lost the
+  #   "2" and updated; a lost Escape just leaves the modal for the next round.
+  #   Codex lanes also start with check_for_update_on_startup=false, so this
+  #   branch is the fallback for custom --bin launches.
   # - Claude Code "Code Mode (experimental)" opt-in (2.1.325, 2026-11-16):
   #   "No, start without it / Yes, turn on Code Mode ... Esc to start without
   #   it". Escape always means "start without", whichever row is selected.
@@ -494,9 +498,8 @@ cmd_spawn() {
         _ta_settings_error_exit "$TA_SOCK" "$name"
         ;;
       *Update\ available*|*Press\ enter*)
-        tmux -L "$TA_SOCK" send-keys -t "$(_ta_tgt "$name")" -l "2"
-        sleep 0.3
-        tmux -L "$TA_SOCK" send-keys -t "$(_ta_tgt "$name")" Enter
+        sleep "${TMUX_AGENTS_TRUST_SETTLE:-1.5}"  # TUI draws the modal before it reads keys
+        tmux -L "$TA_SOCK" send-keys -t "$(_ta_tgt "$name")" Escape
         ;;
       *No,\ start\ without\ it*)
         sleep "${TMUX_AGENTS_TRUST_SETTLE:-1.5}"  # TUI draws the modal before it reads keys
