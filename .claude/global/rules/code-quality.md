@@ -62,6 +62,7 @@ globs: "**/*"
 - **Guards name their failure:** emit `missing=[...] unexpected=[...]`, never a bare count or boolean; report population size; exit 2 on zero rows read.
 - **A written limit needs an automated check.** A rule no hook, test or guard enforces gets skipped.
 - **Watch every new test or check go red** before trusting it, and run a control on any new kind of failure: distinct fixture ids per identity axis, real-DB test for raw SQL, fixture shape checked against the validator.
+- **Tests cost time and machine resources; design for it from the first build.** Build expensive setup (a world, scenario, database, compiled fixture) once per test file or binary and share it read-only; rebuild per test only when the test changes it. Use the smallest input that proves the property; never repeat a case another test covers. Every suite run reports its slowest tests; a new test in the top 5, or over 60 s, needs a reason in the report. Never weaken an assertion to save time. Detail: load `~/.claude/references/test-cost.md` when writing tests or when a suite slows down.
 - **Scripted edits:** compute content before opening for write; never trust a clean `git apply --unidiff-zero`.
 - Detail and incidents for guards, tests and scripted edits: load `~/.claude/references/verification-traps.md` when writing a guard, a new test, or a scripted edit.
 

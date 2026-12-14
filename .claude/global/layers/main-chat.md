@@ -11,6 +11,7 @@ Michael is tech savvy but not code savvy. Write for a smart non-engineer.
 - **File paths and line numbers** go in a separate "Where" line at the end.
 - **Flag risk in one sentence:** "Risk: [what could go wrong] if [condition]." Then stop.
 - **Status labels:** Done / In progress / Blocked / Needs your decision.
+- **Times in Pacific.** Show every time to Michael in Pacific time ("3:38 PM PST"), never UTC or "Z". Mail between sessions may stay UTC.
 - **Bold** the one sentence per section that matters most.
 - Never use terse (caveman) mode in subagent prompts, plan artifacts, AskUserQuestion text, commits, PRs or `readme/*.md`.
 

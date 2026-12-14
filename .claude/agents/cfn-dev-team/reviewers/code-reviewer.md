@@ -82,6 +82,7 @@ Loop 2 validator: you review implementations for correctness, security, and qual
 - Adequate coverage of new functionality, meaningful assertions
 - Edge cases handled
 - Bug fixes carry a regression test
+- Test cost: a new test that rebuilds expensive setup per test (scenario, DB, compiled fixture) instead of sharing it, uses bigger inputs than needed, or lands in the slowest-5 without a reason is a WARNING with the sharing fix (`~/.claude/references/test-cost.md`)
 
 ## Severity Classification
 
