@@ -56,6 +56,7 @@ payload() { python3 -c 'import json,sys; t,k,v,c=sys.argv[1:5]; d={"tool_name":t
 RC=0; ERR=""; OUT=""
 pre()  { local p; p=$(payload "$@"); ERR=$(printf '%s' "$p" | bash "$PRE" 2>&1 >/dev/null); RC=$?; }
 prebash() { pre Bash command "$1" "${2:-$WORK/other}"; }
+postc() { local c="$1"; shift; local p; p=$(payload "$@" "$c"); OUT=$(printf '%s' "$p" | bash "$POST" 2>/dev/null); RC=$?; }
 post() { local p; p=$(payload "$@" "$WORK/other"); OUT=$(printf '%s' "$p" | bash "$POST" 2>/dev/null); RC=$?; }
 
 blocks() { # name needle  (uses RC/ERR from the last call)
@@ -107,21 +108,21 @@ prebash "$RMRF $WT"
 blocks "H1: rm of the whole desk worktree root blocked" "H1"
 
 # ---- H2 tmux send-keys
-prebash "tmux send-keys -t mdtwii:master 'hello' Enter"
+prebash "tmux send-keys -t mdtwii:master 'hello' Enter" "$MDTWII_MAIN"
 blocks "H2: raw send-keys blocked" "H2"
-prebash "tmux -L other send -t foo hi"
+prebash "tmux -L other send -t foo hi" "$MDTWII_MAIN"
 blocks "H2: tmux send alias with socket flag blocked" "H2"
-prebash "cd /x && tmux send-keys -t 'art desk 2' C-c"
+prebash "cd /x && tmux send-keys -t 'art desk 2' C-c" "$MDTWII_MAIN"
 blocks "H2: send-keys after && blocked" "H2"
-prebash "bash -c \"tmux send-keys -t x y\""
+prebash "bash -c \"tmux send-keys -t x y\"" "$MDTWII_MAIN"
 blocks "H2: send-keys inside bash -c blocked" "H2"
-prebash "git commit -m 'never tmux send-keys again'"
+prebash "git commit -m 'never tmux send-keys again'" "$MDTWII_MAIN"
 allows "H2: text in a commit message allowed"
-prebash "echo tmux send-keys; grep -r 'tmux send-keys' docs"
+prebash "echo tmux send-keys; grep -r 'tmux send-keys' docs" "$MDTWII_MAIN"
 allows "H2: echo/grep mention allowed"
-prebash "$HOME/.claude/skills/cfn-tmux-agents/execute.sh send mylane 'hi'"
+prebash "$HOME/.claude/skills/cfn-tmux-agents/execute.sh send mylane 'hi'" "$MDTWII_MAIN"
 allows "H2: execute.sh send allowed"
-prebash "tmux list-windows -t mdtwii"
+prebash "tmux list-windows -t mdtwii" "$MDTWII_MAIN"
 allows "H2: other tmux subcommands allowed"
 PROMPT=$'Do you want to proceed?\n❯ 1. Yes\n  2. No'
 STUB_TMUX_WINDOW="mdtwii:art desk 2" STUB_TMUX_PANE_TEXT="$PROMPT" prebash "tmux send-keys -t mdtwii:master 1"
@@ -134,25 +135,25 @@ STUB_TMUX_WINDOW="mdtwii:art desk 2" STUB_TMUX_PANE_TEXT="$PROMPT" prebash "tmux
 blocks "H2: art desk free text still blocked" "H2"
 STUB_TMUX_WINDOW="mdtwii:art desk 2" STUB_TMUX_PANE_TEXT="$PROMPT" prebash "tmux send-keys -t mdtwii:master 1 2"
 blocks "H2: art desk two answers blocked" "H2"
-STUB_TMUX_WINDOW="mdtwii:art desk 2" STUB_TMUX_PANE_TEXT="$PROMPT" prebash "tmux send-keys -t 'tools-desk-2' 1"
+STUB_TMUX_WINDOW="mdtwii:art desk 2" STUB_TMUX_PANE_TEXT="$PROMPT" prebash "tmux send-keys -t 'tools-desk-2' 1" "$MDTWII_MAIN"
 blocks "H2: art desk to a non-master target blocked" "H2"
 STUB_TMUX_WINDOW="mdtwii:art desk 2" STUB_TMUX_PANE_TEXT="idle prompt, nothing to approve" prebash "tmux send-keys -t mdtwii:master 1"
 blocks "H2: art desk with no permission prompt showing blocked" "H2"
-STUB_TMUX_WINDOW="mdtwii:tools-desk-2" STUB_TMUX_PANE_TEXT="$PROMPT" prebash "tmux send-keys -t mdtwii:master 1"
+STUB_TMUX_WINDOW="mdtwii:tools-desk-2" STUB_TMUX_PANE_TEXT="$PROMPT" prebash "tmux send-keys -t mdtwii:master 1" "$MDTWII_MAIN"
 blocks "H2: another desk cannot use the exception" "H2"
 
 # ---- H3 open pictures
-prebash "cmd.exe /c start \"\" /mnt/wsl/art/x.png"
+prebash "cmd.exe /c start \"\" /mnt/wsl/art/x.png" "$MDTWII_MAIN"
 blocks "H3: cmd.exe start on /mnt/wsl blocked" "H3"
-prebash "explorer.exe '\\\\wsl.localhost\\Ubuntu\\home\\x.png'"
+prebash "explorer.exe '\\\\wsl.localhost\\Ubuntu\\home\\x.png'" "$MDTWII_MAIN"
 blocks "H3: explorer.exe on \\\\wsl path blocked" "H3"
-prebash "wslview /mnt/wsl/art/a.png"
+prebash "wslview /mnt/wsl/art/a.png" "$MDTWII_MAIN"
 blocks "H3: wslview on /mnt/wsl blocked" "H3"
-prebash "wslview https://example.com"
+prebash "wslview https://example.com" "$MDTWII_MAIN"
 allows "H3: wslview on a URL allowed"
-prebash "tools/art/open_pics.sh /mnt/wsl/art/a.png"
+prebash "tools/art/open_pics.sh /mnt/wsl/art/a.png" "$MDTWII_MAIN"
 allows "H3: open_pics.sh allowed"
-prebash "cmd.exe /c start https://example.com"
+prebash "cmd.exe /c start https://example.com" "$MDTWII_MAIN"
 allows "H3: cmd.exe start of a URL allowed"
 
 # ---- H4 dashboard
@@ -283,7 +284,7 @@ allows "H13: desk 27 send unaffected"
 
 # ---- post checks H8 H9 H14
 SHA=0123456789abcdef0123456789abcdef01234567
-RV="$WORK/other/REVIEW_x.md"
+RV="$MDTWII_MAIN/REVIEW_x.md"
 printf "PASS '%s'\nbody\n" "$SHA" > "$RV"; post Write file_path "$RV"
 pblocks "H8: quoted sha blocked" "H8"
 printf "PASS %s\nbody\n" "$SHA" > "$RV"; post Write file_path "$RV"
@@ -294,14 +295,14 @@ printf "PASS %s trailing\n" "$SHA" > "$RV"; post Write file_path "$RV"
 pblocks "H8: trailing text blocked" "H8"
 printf "FAIL needs work\n" > "$RV"; post Write file_path "$RV"
 psilent "H8: FAIL first line silent"
-printf "PASS 'x'\n" > "$WORK/other/foo-REVIEW.md"; post Write file_path "$WORK/other/foo-REVIEW.md"
+printf "PASS 'x'\n" > "$MDTWII_MAIN/foo-REVIEW.md"; post Write file_path "$MDTWII_MAIN/foo-REVIEW.md"
 pblocks "H8: *-REVIEW.md covered" "H8"
-printf "PASS 'x'\n" > "$WORK/other/REVIEW-R2.md"; post Write file_path "$WORK/other/REVIEW-R2.md"
+printf "PASS 'x'\n" > "$MDTWII_MAIN/REVIEW-R2.md"; post Write file_path "$MDTWII_MAIN/REVIEW-R2.md"
 pblocks "H8: REVIEW-R*.md covered" "H8"
-printf "PASS 'x'\n" > "$WORK/other/notes.md"; post Write file_path "$WORK/other/notes.md"
+printf "PASS 'x'\n" > "$MDTWII_MAIN/notes.md"; post Write file_path "$MDTWII_MAIN/notes.md"
 psilent "H8: other md files ignored"
 
-LD="$WORK/other/LANDED_b1.md"
+LD="$MDTWII_MAIN/LANDED_b1.md"
 printf '# B1 landed 2026-12-09 17:02Z\n\nmain aaaaaaa -> bbbbbbb\n' > "$LD"; post Write file_path "$LD"
 psilent "H9: good receipt silent"
 printf '# LANDED n18 (2026-12-09)\n\nmain aaaaaaa -> bbbbbbb\n' > "$LD"; post Write file_path "$LD"
@@ -311,7 +312,7 @@ pblocks "H9: missing main old -> new line blocked" "main <old> -> <new>"
 printf '# bad\n' > "$LD"; post Edit file_path "$LD"
 psilent "H9: Edit is not checked (Write only)"
 
-BR="$WORK/other/BRIEF_lane.md"
+BR="$MDTWII_MAIN/BRIEF_lane.md"
 printf 'Goal x\nWrite the handoff to planning/fleet-main/handoffs/X-HANDOFF.md and commit.\n' > "$BR"; post Write file_path "$BR"
 pblocks "H14: relative handoff path warned" "H14"
 printf 'Write handoff to %s/planning/fleet-main/handoffs/X-HANDOFF.md\n' "$MDTWII_MAIN" > "$BR"; post Write file_path "$BR"
@@ -320,6 +321,29 @@ printf 'Write handoff to %s/lane1/planning/fleet-main/handoffs/X-HANDOFF.md, com
 psilent "H14: absolute worktree handoff silent"
 printf 'No handoff path mentioned except relative.md here\nGoal y\n' > "$BR"; post Write file_path "$BR"
 psilent "H14: brief with no handoff path silent"
+
+# ---- scope: H2 H3 H7 H8 H9 H14 act only for MDTWII (cwd, target or file inside an MDTWII root)
+prebash "tmux send-keys -t gg:desk1 'hello' Enter" "$WORK/other"
+allows "scope: H2 send-keys from another project to its own pane allowed"
+prebash "tmux send-keys -t mdtwii:master 'hello' Enter" "$WORK/other"
+blocks "scope: H2 send-keys into an mdtwii pane from anywhere blocked" "H2"
+prebash "tmux send-keys -t gg:desk1 'hello' Enter" "$MDTWII_DESK_WT"
+blocks "scope: H2 send-keys from an MDTWII worktree blocked" "H2"
+prebash "wslview /mnt/wsl/art/a.png" "$WORK/other"
+allows "scope: H3 outside MDTWII allowed"
+prebash "tools/dev/scoped-gate.sh --all" "$WORK/other"
+allows "scope: H7 another project's scoped-gate.sh allowed"
+prebash "bash $MDTWII_MAIN/tools/vps/gate.sh run" "$WORK/other"
+blocks "scope: H7 MDTWII gate by absolute path blocked" "H7"
+printf "PASS 'x'\n" > "$WORK/other/REVIEW_o.md"; post Write file_path "$WORK/other/REVIEW_o.md"
+psilent "scope: H8 review file outside MDTWII silent"
+printf "PASS 'x'\n" > "$WORK/other/REVIEW_o.md"; postc "$MDTWII_MAIN" Write file_path "$WORK/other/REVIEW_o.md"
+pblocks "scope: H8 written from an MDTWII session checked" "H8"
+printf '# old\n' > "$WORK/other/LANDED_o.md"; post Write file_path "$WORK/other/LANDED_o.md"
+psilent "scope: H9 receipt outside MDTWII silent"
+printf 'Write the handoff to planning/x-HANDOFF.md\n' > "$WORK/other/BRIEF_o.md"; post Write file_path "$WORK/other/BRIEF_o.md"
+psilent "scope: H14 brief outside MDTWII silent"
+
 
 # ---- H15 desktop tests only through the scheduler
 # Planted command text only (hook input, never executed).

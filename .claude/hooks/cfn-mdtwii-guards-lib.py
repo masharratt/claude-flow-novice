@@ -300,14 +300,29 @@ def tmux_send_parts(s):
     return target, keys
 
 
+def mdtwii_session(ctx):
+    """True when the session's cwd or any path a segment names is inside an MDTWII root (scope list shared with H15)."""
+    pats = test_scope_patterns()
+    if ctx.cwd and in_test_scope(resolve(ctx.cwd, "/"), pats):
+        return True
+    for s in ctx.segs:
+        for w in [s.exe] + list(s.args):
+            if "/" in w and in_test_scope(resolve(w, ctx.cwd), pats):
+                return True
+    return False
+
+
 def h2_send_keys(ctx):
     if ctx.tool != "Bash" or "tmux" not in ctx.cmd:
         return None
+    in_mdtwii = mdtwii_session(ctx)
     for s in ctx.segs:
         parts = tmux_send_parts(s)
         if parts is None:
             continue
         target, keys = parts
+        if not in_mdtwii and not (target or "").startswith("mdtwii"):
+            continue  # another project typing into its own panes
         if send_keys_exception(target, keys):
             continue
         return ("BLOCKED [H2 never type into desk panes]: raw tmux send-keys. "
@@ -333,7 +348,7 @@ def send_keys_exception(target, keys):
 def h3_open_pics(ctx):
     if ctx.tool != "Bash" or not re.search(r"cmd\.exe|explorer\.exe|wslview", ctx.cmd):
         return None
-    if not re.search(r"/mnt/wsl|\\\\+wsl|//wsl", ctx.cmd):
+    if not re.search(r"/mnt/wsl|\\\\+wsl|//wsl", ctx.cmd) or not mdtwii_session(ctx):
         return None
     for s in ctx.segs:
         b = s.base
@@ -431,7 +446,7 @@ GATE_RE = re.compile(r"(?:^|/)(?:tools/dev/scoped-gate\.sh|tools/vps/gate\.sh)$"
 
 
 def h7_desktop_gate(ctx):
-    if ctx.tool != "Bash" or "gate" not in ctx.cmd or not host_is_desktop():
+    if ctx.tool != "Bash" or "gate" not in ctx.cmd or not host_is_desktop() or not mdtwii_session(ctx):
         return None
     for s in ctx.segs:
         if s.base in ("ssh", "scp", "rsync"):
@@ -610,7 +625,7 @@ H15_FLAGS_WITH_VALUE = {"-C", "--prefix", "--dir", "--manifest-path", "-p", "--p
 
 def test_scope_patterns():
     """MDTWII roots + env MDTWII_TEST_SCOPE_EXTRA (colon list) + ~/.config/cfn/mdtwii-test-scope; entries may be globs."""
-    pats = [MAIN, DESK_WT]
+    pats = [MAIN, DESK_WT, os.path.join(HOME, "fleet-repos/MDTWII*")]
     pats += [p for p in os.environ.get("MDTWII_TEST_SCOPE_EXTRA", "").split(":") if p]
     f = os.environ.get("MDTWII_TEST_SCOPE_FILE", os.path.join(HOME, ".config/cfn/mdtwii-test-scope"))
     try:
@@ -802,6 +817,10 @@ def main():
         path = ti.get("file_path") or ""
         if tool not in ("Write", "Edit", "MultiEdit") or not path:
             return 0
+        pats = test_scope_patterns()
+        cwd = d.get("cwd") or ""
+        if not (in_test_scope(resolve(path, cwd or "/"), pats) or (cwd and in_test_scope(resolve(cwd, "/"), pats))):
+            return 0  # H8 H9 H14 are MDTWII file formats; other projects' REVIEW/LANDED/BRIEF files are theirs
         for rule in POST_RULES:
             try:
                 msg = rule(path, d)
