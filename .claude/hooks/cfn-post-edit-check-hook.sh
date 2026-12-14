@@ -12,7 +12,12 @@
 # tsc/eslint/prettier are skipped (CFN_POST_EDIT_SKIP_JS_TOOLS=1): per-file tsc
 # lacks the project tsconfig, so its warnings were mostly false and cost ~6s.
 #
-# Silent when clean. Never blocks: every path exits 0. The pipeline runs with
+# H11 (MDTWII audit 2026-12-13, all projects): shellcheck SC2115 is a BLOCKING finding, and
+# rm -rf "$VAR/..." in a .sh/.bash file with no earlier non-empty / under-/tmp check of VAR is
+# blocking too (11-23: a test ran rm -rf /home /tmp). Blocking = {"decision":"block","reason":...}
+# JSON on stdout; the file is already written, the model is told to fix it.
+#
+# Silent when clean. Always exits 0 (blocking is JSON feedback, not an exit code). The pipeline runs with
 # cwd in a state dir so its .artifacts/ log never lands in the edited project.
 # Env: CFN_POST_EDIT_STATE_DIR (default ~/.claude/cfn-data/post-edit),
 #      CFN_POST_EDIT_TIMEOUT seconds (default 20).
@@ -48,8 +53,44 @@ trap 'rm -f "$OUT_FILE"' EXIT
 (cd "$STATE" && CFN_POST_EDIT_SKIP_JS_TOOLS=1 \
   timeout "${CFN_POST_EDIT_TIMEOUT:-20}" node "$PIPELINE" "$FILE" >"$OUT_FILE" 2>/dev/null) || true
 
+# shellcheck disable=SC2016  # the python source is single-quoted on purpose
 python3 -c '
 import json, re, sys
+RM_RE = re.compile(r"\brm\s+(?:-[A-Za-z]*[rR][A-Za-z]*|--recursive)\b")
+VAR_PATH_RE = re.compile(r"[\"\x27]?\$(?:\{([A-Za-z_]\w*)(:[-=+?][^}]*)?\}|([A-Za-z_]\w*))/")
+def unguarded_rm_findings(path):
+    """H11: rm -rf "$VAR/..." with no earlier non-empty / under-/tmp check of VAR."""
+    try:
+        lines = open(path, encoding="utf-8", errors="replace").read().splitlines()
+    except Exception:
+        return []
+    out = []
+    for n, line in enumerate(lines):
+        code = line.split("#", 1)[0] if not re.search(r"[\"\x27].*#.*[\"\x27]", line) else line
+        if not RM_RE.search(code):
+            continue
+        for m in VAR_PATH_RE.finditer(code[RM_RE.search(code).end():]):
+            var = m.group(1) or m.group(3)
+            mod = m.group(2) or ""
+            if mod.startswith(":?") or mod.startswith("?"):
+                continue
+            esc = re.escape(var)
+            guarded = False
+            for prev in lines[:n]:
+                p = prev.strip()
+                if p.startswith("#"):
+                    continue
+                if re.search(r"\$\{" + esc + r":\?", p):
+                    guarded = True
+                elif re.search(r"(-n|-z)\s+[\"\x27]?\$\{?" + esc + r"\b", p) or re.search(r"case\s+[\"\x27]?\$\{?" + esc + r"\b", p):
+                    guarded = True
+                elif re.match(r"^(?:local\s+|readonly\s+|export\s+)?" + esc + r"=[\"\x27]?(?:/tmp/|\$\{TMPDIR:-/tmp\}/)", p):
+                    guarded = True
+                if guarded:
+                    break
+            if not guarded:
+                out.append("H11 %s:%d rm -rf with $%s/... and no earlier non-empty / under-/tmp check of %s" % (path.split("/")[-1], n + 1, var, var))
+    return out
 path, out_file = sys.argv[1], sys.argv[2]
 NOT_SECRETS = {"SQL_INJECTION", "XSS_VULNERABILITY", "INSECURE_DEPENDENCIES", "FILE_NOT_FOUND"}
 items = []
@@ -77,11 +118,24 @@ for line in lines:
         for f in sc.get("findings") or []:
             if re.search(r": (warning|error): ", f):
                 items.append("shellcheck " + f.split("/")[-1][:200])
+blocking = []
+if path.endswith((".sh", ".bash")):
+    blocking += unguarded_rm_findings(path)
 seen, uniq = set(), []
 for i in items:
     if i not in seen:
         seen.add(i); uniq.append(i)
-if not uniq:
+# H11: SC2115 (rm -rf "$var/"* with an unset var) is blocking.
+blocking += [i for i in uniq if "[SC2115]" in i]
+uniq = [i for i in uniq if "[SC2115]" not in i]
+if not uniq and not blocking:
+    sys.exit(0)
+if blocking:
+    msg = ("H11 BLOCKING in " + path + " (an empty variable here deletes the wrong tree; incident 11-23: a test ran rm -rf /home /tmp):\n"
+           + "\n".join("- " + i for i in blocking[:10])
+           + "\nFix: check the variable is non-empty and under /tmp before the rm, or use \"${VAR:?}/...\"."
+           + ("\nOther findings:\n" + "\n".join("- " + i for i in uniq[:10]) if uniq else ""))
+    print(json.dumps({"decision": "block", "reason": msg}))
     sys.exit(0)
 msg = "post-edit check for " + path + ":\n" + "\n".join("- " + i for i in uniq[:10])
 print(json.dumps({"hookSpecificOutput": {"hookEventName": "PostToolUse", "additionalContext": msg}}))

@@ -37,7 +37,7 @@ fire() { # tool path -> stdout of hook; rc in $RC
 printf '#!/usr/bin/env bash\nrm -rf $1/*\n' > "$PROJ/src/bad.sh"
 fire Edit "$PROJ/src/bad.sh"
 [ "$RC" = 0 ] && ok "bad shell: exit 0" || bad "bad shell: rc=$RC"
-[[ "$OUT" == *additionalContext* && "$OUT" == *bad.sh* && "$OUT" == *SC2* ]] \
+[[ ( "$OUT" == *additionalContext* || "$OUT" == *'"decision": "block"'* ) && "$OUT" == *bad.sh* && "$OUT" == *SC2* ]] \
   && ok "bad shell: finding reported" || bad "bad shell: no finding in '$OUT'"
 
 # 2. Clean shell file: no output at all.
