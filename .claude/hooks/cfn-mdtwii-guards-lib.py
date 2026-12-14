@@ -635,10 +635,33 @@ def in_test_scope(path, pats):
         p = parent
 
 
+# Flags that take a separate value token, per runner: their value is not the subcommand.
+H15_VALUED = {
+    "cargo": ("--manifest-path", "--config", "-Z", "--color", "-C", "--target-dir", "--lockfile-path"),
+    "npm": ("--prefix", "-C", "--workspace", "-w", "--userconfig"),
+    "pnpm": ("--dir", "-C", "--filter", "-F", "--workspace-dir"),
+    "yarn": ("--cwd",),
+}
+
+
+def h15_positionals(a, valued):
+    """Non-flag args, skipping +toolchain and the value of flags that take one."""
+    out, skip = [], False
+    for x in a:
+        if skip:
+            skip = False
+            continue
+        if x.startswith("+") or x.startswith("-"):
+            skip = x in valued
+            continue
+        out.append(x)
+    return out
+
+
 def h15_runner(s):
     """True when the segment itself runs a test/build runner (not a wrapper that receives one as argument)."""
     b, a = s.base, s.args
-    pos = [x for x in a if not x.startswith("-") and not x.startswith("+")]
+    pos = h15_positionals(a, H15_VALUED.get(b, ()))
     if b == "cargo":
         return bool(pos) and pos[0] in ("test", "build", "nextest")
     if b in ("npm", "pnpm", "yarn"):
