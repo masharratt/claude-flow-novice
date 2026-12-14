@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""cfn-mdtwii-guards-lib.py - rule functions H1-H10, H12-H14 for the MDTWII memory-rule hooks.
+"""cfn-mdtwii-guards-lib.py - rule functions H1-H10, H12-H15 for the MDTWII memory-rule hooks.
 
 Called by cfn-mdtwii-pre-guard.sh (mode "pre": PreToolUse) and
 cfn-mdtwii-post-check.sh (mode "post": PostToolUse). One function per audit row
@@ -7,7 +7,8 @@ cfn-mdtwii-post-check.sh (mode "post": PostToolUse). One function per audit row
 a message string to block with. Fail-open: any unexpected error allows the call.
 
 Test overrides (env): MDTWII_MAIN, MDTWII_DESK_WT, MDTWII_CACHE, MDTWII_PROC_ROOT,
-MDTWII_HOST_IS_DESKTOP (1/0), MDTWII_SHARED_TARGETS (colon list).
+MDTWII_HOST_IS_DESKTOP (1/0), MDTWII_SHARED_TARGETS (colon list),
+MDTWII_TEST_SCOPE_EXTRA (colon list of H15 roots, globs ok), MDTWII_TEST_SCOPE_FILE (default ~/.config/cfn/mdtwii-test-scope).
 """
 import json
 import os
@@ -601,8 +602,87 @@ def h13_desk27_owner(ctx):
     return None
 
 
+# ---------------------------------------------------------------- H15
+H15_MSG = ("BLOCKED [H15 tests go through the scheduler]: %s. Rule: MDTWII CLAUDE.md test placement (user 12-02/12-05/12-14). "
+           "Use tools/dev/desktop-lane-test.sh <job> <sha> -- <cmd>, tools/m2 test ..., or tools/dev/lane-test-router.py submit.")
+H15_FLAGS_WITH_VALUE = {"-C", "--prefix", "--dir", "--manifest-path", "-p", "--package", "--filter", "-F"}
+
+
+def test_scope_patterns():
+    """MDTWII roots + env MDTWII_TEST_SCOPE_EXTRA (colon list) + ~/.config/cfn/mdtwii-test-scope; entries may be globs."""
+    pats = [MAIN, DESK_WT]
+    pats += [p for p in os.environ.get("MDTWII_TEST_SCOPE_EXTRA", "").split(":") if p]
+    f = os.environ.get("MDTWII_TEST_SCOPE_FILE", os.path.join(HOME, ".config/cfn/mdtwii-test-scope"))
+    try:
+        for line in open(f, errors="replace").read().splitlines():
+            line = line.strip()
+            if line and not line.startswith("#"):
+                pats.append(os.path.expanduser(line))
+    except OSError:
+        pass
+    return [p.rstrip("/") or "/" for p in pats]
+
+
+def in_test_scope(path, pats):
+    import fnmatch
+    p = os.path.normpath(path)
+    while True:
+        if any(fnmatch.fnmatchcase(p, g) for g in pats):
+            return True
+        parent = os.path.dirname(p)
+        if parent == p:
+            return False
+        p = parent
+
+
+def h15_runner(s):
+    """True when the segment itself runs a test/build runner (not a wrapper that receives one as argument)."""
+    b, a = s.base, s.args
+    pos = [x for x in a if not x.startswith("-") and not x.startswith("+")]
+    if b == "cargo":
+        return bool(pos) and pos[0] in ("test", "build", "nextest")
+    if b in ("npm", "pnpm", "yarn"):
+        if pos[:1] == ["test"] or pos[:1] == ["t"]:
+            return True
+        if pos[:1] in (["run"], ["run-script"]) and len(pos) > 1 and pos[1].startswith("test"):
+            return True
+        return b == "pnpm" and pos[:1] == ["exec"] and pos[1:2] == ["playwright"] and "test" in pos[2:3]
+    if b in ("npx", "playwright"):
+        rest = pos[1:] if b == "npx" and pos[:1] == ["playwright"] else (pos if b == "playwright" else [])
+        return rest[:1] == ["test"]
+    if b == "node":
+        return "--test" in a
+    if b == "pytest" or b == "py.test":
+        return True
+    if re.match(r"^python[\d.]*$", b):
+        return "-m" in a and a[a.index("-m") + 1:a.index("-m") + 2] == ["pytest"]
+    return False
+
+
+def h15_scheduler_only(ctx):
+    if ctx.tool != "Bash" or not host_is_desktop():
+        return None
+    pats = None
+    for s in ctx.segs:
+        if not h15_runner(s):
+            continue
+        dirs = [s.cwd, ctx.cwd]
+        a = s.args
+        for i, x in enumerate(a[:-1]):
+            if x in ("-C", "--prefix", "--dir"):
+                dirs.append(resolve(a[i + 1], s.cwd))
+            elif x == "--manifest-path":
+                dirs.append(os.path.dirname(resolve(a[i + 1], s.cwd)))
+        if pats is None:
+            pats = test_scope_patterns()
+        if any(d and in_test_scope(d, pats) for d in dirs):
+            return H15_MSG % " ".join([s.exe] + a)[:200]
+    return None
+
+
 PRE_RULES = [h1_worktree_remove, h2_send_keys, h3_open_pics, h4_dashboard, h5_main_branch,
-             h6_cargo_target, h7_desktop_gate, h10_lanes_tsv, h12_em_cancel, h13_desk27_owner]
+             h6_cargo_target, h7_desktop_gate, h10_lanes_tsv, h12_em_cancel, h13_desk27_owner,
+             h15_scheduler_only]
 
 
 # ---------------------------------------------------------------- post rules
