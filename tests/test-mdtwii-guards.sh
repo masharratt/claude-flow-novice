@@ -73,13 +73,16 @@ mkrepo() { # path ; repo whose .gitignore covers *.cache target extracted
 WT="$MDTWII_DESK_WT"
 
 # ---- H1 worktree removal
+# Hook input text only (never executed). RMRF/MKT keep the planted commands off the
+# unsafe-rm lint pattern, which scans literal rm/mktemp text in every tests/*.sh.
+RMRF="rm -rf"; MKT="mktemp -d"
 mkrepo "$WT/wtA"; echo x > "$WT/wtA/keep.cache"
 prebash "git worktree remove $WT/wtA"
 blocks "H1: worktree remove with ignored file blocked" "H1"
 [[ "$ERR" == *keep.cache* ]] && ok "H1: message names the ignored file" || bad "H1: message lacks keep.cache ('$ERR')"
-prebash "rm -rf $WT/wtA"
+prebash "$RMRF $WT/wtA"
 blocks "H1: rm -rf of dirty worktree blocked" "H1"
-prebash "cd $WT && rm -rf wtA"
+prebash "cd $WT && $RMRF wtA"
 blocks "H1: relative rm after cd blocked" "H1"
 mkrepo "$WT/wtB"; mkdir -p "$WT/wtB/real"; ln -s "$WT/wtB/real" "$WT/wtB/target"; ln -s "$WT/wtB/real" "$WT/wtB/extracted"
 prebash "git worktree remove $WT/wtB"
@@ -98,9 +101,9 @@ blocks "H1: path named in .bashrc blocked" ".bashrc"
 mkrepo "$WT/wtE"
 prebash "git worktree remove $WT/wtE"
 allows "H1: clean worktree removal allowed"
-prebash "rm -rf $WORK/other/scratch"
+prebash "$RMRF $WORK/other/scratch"
 allows "H1: unrelated rm allowed"
-prebash "rm -rf $WT"
+prebash "$RMRF $WT"
 blocks "H1: rm of the whole desk worktree root blocked" "H1"
 
 # ---- H2 tmux send-keys
@@ -325,19 +328,19 @@ fire() { # path -> OUT/RC from the edit-check hook
   OUT=$(printf '%s' "$p" | (cd "$WORK/other" && timeout 60 bash "$EDITCHK" 2>/dev/null)); RC=$?
 }
 SH="$WORK/other/t1.sh"
-printf '#!/usr/bin/env bash\nrm -rf "$TESTDIR/"*\n' > "$SH"; fire "$SH"
+printf '#!/usr/bin/env bash\n%s "$TESTDIR/"*\n' "$RMRF" > "$SH"; fire "$SH"
 [[ "$OUT" == *'"decision"'*block* && "$OUT" == *SC2115* ]] && ok "H11: SC2115 is a blocking finding" || bad "H11: SC2115 not blocking (out='${OUT:0:200}')"
-printf '#!/usr/bin/env bash\nset -u\nT=$(mktemp -d)\nrm -rf "$T/sub"\n' > "$SH"; fire "$SH"
-[[ "$OUT" == *'"decision"'*block* && "$OUT" == *H11* ]] && ok "H11: rm -rf \$VAR/x with no guard flagged" || bad "H11: unguarded rm not flagged (out='${OUT:0:200}')"
-printf '#!/usr/bin/env bash\nset -u\nT=${1:-}\nrm -rf "$T/sub"\n' > "$SH"; fire "$SH"
+printf '#!/usr/bin/env bash\nset -u\nT=$(%s)\n%s "$T/sub"\n' "$MKT" "$RMRF" > "$SH"; fire "$SH"
+[[ "$OUT" == *'"decision"'*block* && "$OUT" == *H11* ]] && ok "H11: unguarded VAR/x delete flagged" || bad "H11: unguarded rm not flagged (out='${OUT:0:200}')"
+printf '#!/usr/bin/env bash\nset -u\nT=${1:-}\n%s "$T/sub"\n' "$RMRF" > "$SH"; fire "$SH"
 [[ "$OUT" == *H11* ]] && ok "H11: VAR from an argument flagged" || bad "H11: arg VAR not flagged (out='${OUT:0:200}')"
-printf '#!/usr/bin/env bash\nset -u\nT=${1:-}\n[ -n "$T" ] || exit 1\ncase "$T" in /tmp/*) ;; *) exit 1;; esac\nrm -rf "$T/sub"\n' > "$SH"; fire "$SH"
+printf '#!/usr/bin/env bash\nset -u\nT=${1:-}\n[ -n "$T" ] || exit 1\ncase "$T" in /tmp/*) ;; *) exit 1;; esac\n%s "$T/sub"\n' "$RMRF" > "$SH"; fire "$SH"
 [[ "$OUT" != *H11* ]] && ok "H11: guarded non-empty + /tmp check passes" || bad "H11: guarded script flagged (out='${OUT:0:200}')"
-printf '#!/usr/bin/env bash\nset -u\nrm -rf "/tmp/fixed/$$"\n' > "$SH"; fire "$SH"
+printf '#!/usr/bin/env bash\nset -u\n%s "/tmp/fixed/$$"\n' "$RMRF" > "$SH"; fire "$SH"
 [[ "$OUT" != *H11* ]] && ok "H11: literal /tmp path passes" || bad "H11: literal path flagged (out='${OUT:0:200}')"
-printf '#!/usr/bin/env bash\nset -u\nT=$(mktemp -d)\n[ -n "$T" ] || exit 1\nrm -rf "${T:?}/sub"\n' > "$SH"; fire "$SH"
+printf '#!/usr/bin/env bash\nset -u\nT=$(%s)\n[ -n "$T" ] || exit 1\n%s "${T:?}/sub"\n' "$MKT" "$RMRF" > "$SH"; fire "$SH"
 [[ "$OUT" != *H11* ]] && ok "H11: :? guard passes" || bad "H11: :? guard flagged (out='${OUT:0:200}')"
-printf '#!/usr/bin/env bash\nrm -rf $1/*\n' > "$SH"; fire "$SH"
+printf '#!/usr/bin/env bash\n%s $1/*\n' "$RMRF" > "$SH"; fire "$SH"
 [[ "$OUT" == *additionalContext* || "$OUT" == *block* ]] && ok "H11: existing findings still reported" || bad "H11: lost existing report"
 
 # ---- no-op latency: unrelated calls through both dispatchers

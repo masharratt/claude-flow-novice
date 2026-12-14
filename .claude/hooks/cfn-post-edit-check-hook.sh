@@ -59,7 +59,7 @@ import json, re, sys
 RM_RE = re.compile(r"\brm\s+(?:-[A-Za-z]*[rR][A-Za-z]*|--recursive)\b")
 VAR_PATH_RE = re.compile(r"[\"\x27]?\$(?:\{([A-Za-z_]\w*)(:[-=+?][^}]*)?\}|([A-Za-z_]\w*))/")
 def unguarded_rm_findings(path):
-    """H11: rm -rf "$VAR/..." with no earlier non-empty / under-/tmp check of VAR."""
+    """H11: recursive delete of "$VAR/..." with no earlier non-empty / under-/tmp check of VAR."""
     try:
         lines = open(path, encoding="utf-8", errors="replace").read().splitlines()
     except Exception:
@@ -89,7 +89,7 @@ def unguarded_rm_findings(path):
                 if guarded:
                     break
             if not guarded:
-                out.append("H11 %s:%d rm -rf with $%s/... and no earlier non-empty / under-/tmp check of %s" % (path.split("/")[-1], n + 1, var, var))
+                out.append("H11 %s:%d recursive delete of $%s/... with no earlier non-empty / under-/tmp check of %s" % (path.split("/")[-1], n + 1, var, var))
     return out
 path, out_file = sys.argv[1], sys.argv[2]
 NOT_SECRETS = {"SQL_INJECTION", "XSS_VULNERABILITY", "INSECURE_DEPENDENCIES", "FILE_NOT_FOUND"}
