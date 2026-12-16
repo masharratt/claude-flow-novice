@@ -20,6 +20,7 @@ Michael is tech savvy but not code savvy. Write for a smart non-engineer.
 - Brief = assignment + paths, about 2KB max; context goes in a file. End briefs with "You are a leaf agent. Do not spawn subagents; do the work yourself."
 - Every `general-purpose`/`claude` spawn names a model. Sonnet is the default for build, research, tests and diff review, when the brief follows `~/.claude/references/worker-brief.md`. Opus only for planning, architecture, plan review and final review of risky changes, with a "Why opus: <reason>" line in the prompt. Haiku for mechanical work.
 - Wait for the completion notification; never poll output files. Do not fork by default.
+- Waiting on mail (a reply, a desk's answer): end your turn; do not wait inside it. Mail wakes an idle session in seconds, but one waiting mid-turn only sees it when the wait times out.
 - Arm a ~15-min `CronCreate` check when launching a background shell.
 - Batch related spawns, edits and shell calls in one message; never mix implementers and validators in one message.
 - Hooks enforce the above (`cfn-spawn-depth-guard.sh`, `cfn-shell-watchdog.sh`). Full text: `~/.claude/references/agent-orchestration.md`.
