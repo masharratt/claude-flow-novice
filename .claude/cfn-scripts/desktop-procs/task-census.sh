@@ -11,6 +11,10 @@
 # and the most thread-heavy processes. A tick uses bash builtins only (no fork), so it still
 # writes its snapshot when nothing else on the box can start a program.
 #
+# Above the threshold it also looks for a runaway parent-child chain (runaway-chain.sh): always
+# logged and mailed, killed only when the file $CENSUS_STATE/kill-armed exists. Ticks then run every
+# CENSUS_HOT_INTERVAL seconds, because the 2026-12-15 chain grew about 140 processes a second.
+#
 #   task-census.sh --loop   forever (task-census.service)
 #   task-census.sh --once   one tick (tests)
 # Output: $CENSUS_STATE/census.log (count every LOG_EVERY_S, every tick when high),
@@ -22,6 +26,7 @@ PROC="${CENSUS_PROC:-/proc}"
 PIDS_FILE="${CENSUS_PIDS_FILE:-/sys/fs/cgroup/user.slice/user-${UID}.slice/pids.current}"
 THRESHOLD="${CENSUS_THRESHOLD:-3000}"        # normal desktop: 100-400 tasks; limit ~170k
 INTERVAL="${CENSUS_INTERVAL:-30}"
+HOT_INTERVAL="${CENSUS_HOT_INTERVAL:-5}"       # while above the threshold
 SNAP_EVERY_S="${CENSUS_SNAP_EVERY_S:-300}"
 LOG_EVERY_S="${CENSUS_LOG_EVERY_S:-300}"
 SNAP_KEEP="${CENSUS_SNAP_KEEP:-50}"
@@ -31,6 +36,13 @@ TOP_N=30
 LOG="$STATE/census.log"
 MARK="$STATE/.last-snap"
 last_log=0
+HIGH=0
+declare -A CM=() PP=() ST=() TH=() BT=()     # last scan, by pid: command, parent, state, threads, start time
+
+# shellcheck source=runaway-chain.sh
+source "${BASH_SOURCE[0]%/*}/runaway-chain.sh"
+# shellcheck source=/dev/null  # tests swap send_sig for a recorder; never honoured on the real /proc
+[ "$PROC" != /proc ] && [ -n "${CENSUS_TEST_HOOK:-}" ] && source "$CENSUS_TEST_HOOK"
 
 now_s() { printf -v NOW '%(%s)T' -1; }
 stamp() { printf -v STAMP '%(%Y-%m-%d %H:%M:%S)T' -1; }
@@ -53,31 +65,35 @@ top_n() {
   for ((i = 0; i < ${#best_c[@]}; i++)); do printf '%s %s\n' "${best_c[i]}" "${best_k[i]}"; done
 }
 
-snapshot() {  # snapshot TASKS -> writes snap file, sets SNAP_FILE
-  local tasks=$1 d pid line rest comm
-  local -A cm=() pp=() st=() groups=() threads=()
+scan_procs() {  # fills CM PP ST TH BT
+  local d pid line rest comm
   local -a f
-  local procs=0 zombies=0 thr_total=0
+  CM=(); PP=(); ST=(); TH=(); BT=()
   for d in "$PROC"/[0-9]*; do
     pid=${d##*/}
     [[ $pid =~ ^[0-9]+$ ]] || continue
     { read -r line < "$d/stat"; } 2>/dev/null || continue
     comm=${line#*\(}; comm=${comm%\)*}          # name may hold ') ': cut at the LAST ')'
     rest=${line##*\) }
-    read -ra f <<< "$rest"                       # f[0]=state f[1]=ppid f[17]=num_threads
-    cm[$pid]=$comm; st[$pid]=${f[0]}; pp[$pid]=${f[1]}
-    procs=$((procs + 1))
-    [ "${f[0]}" = Z ] && zombies=$((zombies + 1))
-    if [[ ${f[17]:-1} =~ ^[0-9]+$ ]]; then
-      thr_total=$((thr_total + f[17]))
-      # shellcheck disable=SC2034  # read via top_n nameref
-      [ "${f[17]}" -gt 1 ] && threads["${comm}[$pid]"]=${f[17]}
-    fi
+    read -ra f <<< "$rest"                       # f[0]=state f[1]=ppid f[17]=num_threads f[19]=starttime
+    CM[$pid]=$comm; ST[$pid]=${f[0]}; PP[$pid]=${f[1]}
+    TH[$pid]=${f[17]:-0}; BT[$pid]=${f[19]:-}
   done
-  local key ppid
-  for pid in "${!cm[@]}"; do
-    ppid=${pp[$pid]}
-    key="${st[$pid]} ${cm[$pid]} parent=${cm[$ppid]:-?}[$ppid]"
+}
+
+snapshot() {  # snapshot TASKS -> writes snap file from the last scan, sets SNAP_FILE
+  local tasks=$1 pid key ppid
+  local -A groups=() threads=()
+  local procs=${#CM[@]} zombies=0 thr_total=0
+  for pid in "${!CM[@]}"; do
+    ppid=${PP[$pid]}
+    [ "${ST[$pid]}" = Z ] && zombies=$((zombies + 1))
+    if [[ ${TH[$pid]} =~ ^[0-9]+$ ]]; then
+      thr_total=$((thr_total + TH[$pid]))
+      # shellcheck disable=SC2034  # read via top_n nameref
+      [ "${TH[$pid]}" -gt 1 ] && threads["${CM[$pid]}[$pid]"]=${TH[$pid]}
+    fi
+    key="${ST[$pid]} ${CM[$pid]} parent=${CM[$ppid]:-?}[$ppid]"
     groups[$key]=$(( ${groups[$key]:-0} + 1 ))
   done
   local ts; printf -v ts '%(%Y%m%d-%H%M%S)T' -1
@@ -111,8 +127,11 @@ tick() {
   { read -r tasks < "$PIDS_FILE"; } 2>/dev/null || tasks='?'
   [[ $tasks =~ ^[0-9]+$ ]] || tasks='?'
   [ "$tasks" != '?' ] && [ "$tasks" -gt "$THRESHOLD" ] && high=1
+  HIGH=$high
   now_s
   if [ "$high" = 1 ]; then
+    scan_procs
+    check_runaway "$tasks"                       # before the snapshot: a runaway grows every second
     { read -r last < "$MARK"; } 2>/dev/null || last=0
     [[ $last =~ ^[0-9]+$ ]] || last=0
     if [ $((NOW - last)) -ge "$SNAP_EVERY_S" ]; then
@@ -127,18 +146,20 @@ tick() {
     last_log=$NOW
   fi
   [ "$high" = 0 ] && [ "$tasks" != '?' ] && [ "${CENSUS_PRUNE:-1}" = 1 ] && prune 2>/dev/null
+  flush_outbox "$tasks"
   return 0
 }
 
 [ -d "$STATE" ] || mkdir -p "$STATE"
 
 case "${1:-}" in
-  --once) CENSUS_PRUNE=0; tick ;;
+  --once) CENSUS_PRUNE=0; tick; [ -n "$MAIL_PID" ] && wait "$MAIL_PID" ;;
   --loop)
     exec {SLEEP_FD}<> <(:)     # one fork at start; each tick then sleeps with read -t (no fork)
     while :; do
       tick
-      read -rt "$INTERVAL" -u "$SLEEP_FD" _ || :
+      nap=$INTERVAL; [ "$HIGH" = 1 ] && nap=$HOT_INTERVAL
+      read -rt "$nap" -u "$SLEEP_FD" _ || :
     done ;;
   *) echo "usage: task-census.sh --once | --loop" >&2; exit 2 ;;
 esac
