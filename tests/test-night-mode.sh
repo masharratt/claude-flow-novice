@@ -12,6 +12,7 @@ GUARD="$ROOT/.claude/hooks/cfn-night-mode-guard.sh"
 INJECT="$ROOT/.claude/hooks/cfn-night-mode-inject.sh"
 
 TMP=$(mktemp -d "${TMPDIR:-/tmp}/nm-test-XXXXXX")
+unset CFN_ROLE                                # a worker lane running this suite must not change results
 export CFN_NIGHT_MODE_DIR="$TMP/home"       # flag / pending / events live here
 export CFN_NIGHT_SETTINGS="$TMP/settings.json"
 export XDG_CACHE_HOME="$TMP/cache"           # once-per-session UPS state lives here
@@ -219,6 +220,13 @@ MK_CTX=$(printf '%s' "$MK_UPS" | jq -r '.hookSpecificOutput.additionalContext //
   && ok "pending marker: UserPromptSubmit JSON review reminder" || no "marker UPS (name=$MK_NAME ctx=$MK_CTX)"
 MK_UPS2=$(bash "$INJECT" <<<"$UPS_PAYLOAD" 2>/dev/null)
 [ -z "$MK_UPS2" ] && ok "pending marker: second prompt same session is silent" || no "pending 2nd UPS ($MK_UPS2)"
+# 2026-12-16: worker lane b36-s2b-glm saw this reminder and acknowledged the report; the user had not read it
+W_SS=$(CFN_ROLE=worker bash "$INJECT" <<<"$SS_PAYLOAD" 2>&1)
+W_UPS=$(CFN_ROLE=worker bash "$INJECT" <<<"$(jq -c '.session_id="worker-lane-1"' <<<"$UPS_PAYLOAD")" 2>&1)
+{ [ -z "$W_SS" ] && [ -z "$W_UPS" ]; } \
+  && ok "pending marker: worker lanes get no review reminder" || no "worker reminder (ss=$W_SS ups=$W_UPS)"
+echo "$MK_SS" | grep -q "only when the user says" \
+  && ok "pending marker: reminder says only the user's word clears it" || no "reminder wording ($MK_SS)"
 rm -f "$PENDING"
 
 # once-per-session: UPS reminder speaks on the first prompt only
@@ -362,6 +370,15 @@ printf '%s %s %s\n' "$(date -u +%Y-%m-%dT%H:%M:%SZ)" EnterPlanMode "" >> "$EVENT
 D_OUT=$(bash "$NM" report 2>&1)
 echo "$D_OUT" | grep -qi "logging was skipped" \
   && ok "discrepancy red flag when denies exist without rows" || no "red flag (out=$D_OUT)"
+
+# a worker lane may read the report, never acknowledge it
+reset_state
+printf '%s\n' "$(date -u +%Y-%m-%dT%H:%M:%SZ)" > "$PENDING"
+printf '%s %s x\n' "$(date -u +%Y-%m-%dT%H:%M:%SZ)" AskUserQuestion >> "$EVENTS"
+CFN_ROLE=worker bash "$NM" report --ack >/dev/null 2>&1; W_RC=$?
+CFN_ROLE=worker bash "$NM" report >/dev/null 2>&1; W_RC2=$?
+{ [ "$W_RC" = 3 ] && [ "$W_RC2" = 0 ] && [ -f "$PENDING" ] && [ -s "$EVENTS" ]; } \
+  && ok "report --ack from a worker lane refused, marker and log kept" || no "worker ack (rc=$W_RC report=$W_RC2)"
 
 # --ack clears pending marker and truncates events log
 reset_state

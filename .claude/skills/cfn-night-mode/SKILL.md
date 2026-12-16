@@ -55,7 +55,7 @@ The guard hook emits ready-to-run versions of these when it blocks a question. D
 - **Important** (`$HOME/.claude/.night-mode-report-important.txt`, the session reads it): NEEDS ACTION (blocking, full cards), OPEN PROPOSALS (proposed, not blocking), auto-decisions Jev scored at or above `CFN_NIGHT_JEV_IMPORTANT_AT` (default 1.0; the session judges which matter), PUSHES, and Accountability (with a red flag when there are denies and zero logged decisions).
 - **Routine** (`/tmp/night-mode-routine-<uid>.txt`): auto-decisions Jev scored lower or did not score, and best-effort `git log --since` commit evidence.
 
-`report --full` prints both in the terminal. Jev scores each row (`jev-night-risk.sh`, idempotent per decision id); its status lines never reach stdout. Turning the flag off (`off`) writes `.night-mode-pending-review`; a fresh session then reminds about the report until `report --ack` clears the marker and truncates the events log.
+`report --full` prints both in the terminal. Jev scores each row (`jev-night-risk.sh`, idempotent per decision id); its status lines never reach stdout. Turning the flag off (`off`) writes `.night-mode-pending-review`; a fresh session then reminds about the report until `report --ack` clears the marker and truncates the events log. Run `--ack` only when the user says they have reviewed the report. Worker lanes (`CFN_ROLE=worker`) get no reminder and their `--ack` is refused (exit 3).
 
 ## CLI reference
 

@@ -517,12 +517,56 @@ def desk_em_procs():
         except OSError:
             continue
         if any(os.path.basename(w) == "desk-em.sh" for w in words):
-            out.append((os.path.basename(d), em_job_from_words(words)))
+            out.append((os.path.basename(d), em_job_from_words(words), words))
     return out
 
 
+def is_em_router(words):
+    """python3 ... -m tools.router.run ... desk-em.sh ...: the run may still be waiting inside the router."""
+    return os.path.basename(words[0]).startswith("python") and ("-m", "tools.router.run") in zip(words, words[1:])
+
+
+def em_router_waiting(pid, job, procs):
+    """True only when no desk-em.sh runs below the router. An unreadable process tree counts as started."""
+    if any(j == job and not is_em_router(w) for _, j, w in procs):
+        return False                                     # this job's desk-em.sh is up, even if cut loose from the router
+    kids = {}
+    try:
+        for p in os.listdir(PROC):
+            if not p.isdigit():
+                continue
+            try:
+                with open("%s/%s/stat" % (PROC, p), errors="replace") as f:
+                    ppid = f.read().rsplit(")", 1)[1].split()[1]
+            except (OSError, IndexError):
+                if os.path.isdir("%s/%s" % (PROC, p)):
+                    return False
+                continue                                 # ended while we looked
+            kids.setdefault(ppid, []).append(p)
+        todo, seen = list(kids.get(pid, [])), set()
+        while todo:
+            p = todo.pop()
+            if p in seen:
+                continue
+            seen.add(p)
+            with open("%s/%s/cmdline" % (PROC, p), "rb") as f:
+                if b"desk-em.sh" in f.read():
+                    return False
+            todo += kids.get(p, [])
+    except OSError:
+        return False
+    return os.path.isdir("%s/%s" % (PROC, pid))
+
+
+def em_cancellable(proc, procs):
+    pid, job, words = proc
+    if not job:
+        return False
+    return em_router_waiting(pid, job, procs) if is_em_router(words) else em_waiting(job)
+
+
 def em_block(job):
-    return ("BLOCKED [H12 cancel EditMode only while waiting]: desk-em.sh job %s is not at 'waiting:' (tail -1 %s/em-%s.out). "
+    return ("BLOCKED [H12 cancel EditMode only while waiting]: desk-em.sh job %s is not at 'waiting:' (tail -1 %s/em-%s.out), or its router has already started it or could not be read. "
             "Incident: 12-08 an orphaned Unity run held a copy and three runs stalled. Let a started run finish." % (job, CACHE, job))
 
 
@@ -554,9 +598,9 @@ def h12_em_cancel(ctx):
         else:
             pats = [x for x in a if not x.startswith("-")]
             targets = [p for p in procs if any(re.search(re.escape(x) if s.base == "killall" else x, "desk-em.sh") for x in pats)]
-        for pid, job in targets:
-            if not job or not em_waiting(job):
-                return em_block(job or "?")
+        for t in targets:
+            if not em_cancellable(t, procs):
+                return em_block(t[1] or "?")
     return None
 
 
@@ -589,7 +633,13 @@ def h12_taskstop(ctx):
                         if "desk-em.sh" in cmd:
                             words = [w for seg in split_segments(cmd) for w in seg]
                             job = em_job_from_words(words)
-                            if not job or not em_waiting(job):
+                            procs = desk_em_procs()
+                            routers = [p for p in procs if job and p[1] == job and is_em_router(p[2])]
+                            if routers:
+                                safe = all(em_cancellable(p, procs) for p in routers)
+                            else:
+                                safe = bool(job) and em_waiting(job)
+                            if not safe:
                                 return em_block(job or "?")
                         return None
             except Exception:

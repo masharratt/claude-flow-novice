@@ -12,6 +12,7 @@
 #                          first prompt per session_id only (and the same for the review reminder).
 # Flag OFF + pending-review marker: review reminder in the event-correct shape
 #                                   (plain text for SessionStart, JSON for UserPromptSubmit).
+#                                   Never in worker lanes (CFN_ROLE=worker).
 # Flag OFF + no marker: silent. jq missing: fail-open exit 0.
 set -uo pipefail
 
@@ -84,11 +85,11 @@ if [ -n "$FLAG_TS" ]; then
     exit 0
 fi
 
-# flag off: only the pending-review reminder may speak
-if [ -f "$PENDING" ]; then
+# flag off: only the pending-review reminder may speak, and only in a main session: the report is the user's
+if [ -f "$PENDING" ] && [ "${CFN_ROLE:-}" != worker ]; then
     MARKER_TS="$(cat "$PENDING" 2>/dev/null || echo unknown)"
     PRE='Night mode ended ('
-    MID=') so decisions await review: run bash $HOME/.claude/skills/cfn-night-mode/night-mode.sh report to see what was decided overnight. Acknowledge once reviewed with report --ack.'
+    MID=') so decisions await review: run bash $HOME/.claude/skills/cfn-night-mode/night-mode.sh report to see what was decided overnight. Show it to the user; run report --ack only when the user says they have reviewed it, never on your own.'
     REMINDER="${PRE}${MARKER_TS}${MID}"
     case "$EVENT" in
         SessionStart) printf '%s\n' "$REMINDER" ;;

@@ -457,6 +457,10 @@ case "$CMD" in
     status) cmd_status ;;
     doctor) cmd_doctor ;;
     report)
+        if [ "$ARGS_DO_ACK" = 1 ] && [ "${CFN_ROLE:-}" = worker ]; then
+            echo "report --ack refused: a worker lane cannot acknowledge the night report. Only the user, or a main session at their word." >&2
+            exit 3
+        fi
         SINCE=""
         if [ -n "$ARGS_SINCE" ]; then
             SINCE=$ARGS_SINCE

@@ -266,6 +266,53 @@ allows "H12: TaskStop while waiting allowed"
 pre TaskStop task_id unknown999 "$WORK/other" "$TR"
 allows "H12: TaskStop of an unrelated task allowed"
 
+# H12, router on (2026-12-16 shipped-s2-em1): the run waits INSIDE tools.router.run, desk-em.sh has not started,
+# so there is no 'waiting:' line. Waiting = the router has no desk-em.sh below it; anything unreadable is refused.
+proc_add() { # PID PPID word...   ; a stat line plus a NUL-separated cmdline
+  local p="$1" pp="$2"; shift 2
+  mkdir -p "$MDTWII_PROC_ROOT/$p"
+  printf '%s (py thon) S) S %s 1 1 0 -1 0\n' "$p" "$pp" > "$MDTWII_PROC_ROOT/$p/stat"
+  printf '%s\0' "$@" > "$MDTWII_PROC_ROOT/$p/cmdline"
+}
+proc_del() { local p; for p in "$@"; do cfn_safe_rm_tmp "$MDTWII_PROC_ROOT/$p"; done; }
+proc_del 4242 4300
+rm -f "$MDTWII_CACHE/em-jobA.out"
+EMSH=/x/tools/unity/em-queue/desk-em.sh
+proc_add 5000 1 python3 -P -B -m tools.router.run --name jobA --sha abcdef1234567 --kind editmode -- bash "$EMSH" jobA abcdef1234567 Filter
+proc_add 5001 5000 python3 -P -B -m tools.router.ledger claim --job jobA --kind editmode
+proc_add 5002 5001 cat
+proc_add 6000 1 sleep 100
+prebash "kill 5000"
+allows "H12 router: kill while waiting in the router allowed"
+prebash "pkill -f desk-em.sh"
+allows "H12 router: pkill while waiting in the router allowed"
+pre TaskStop task_id bg123 "$WORK/other" "$TR"
+allows "H12 router: TaskStop while waiting in the router allowed"
+proc_add 5003 5001 python3 -m tools.router.cap -- bash "$EMSH" jobA abcdef1234567 Filter
+printf 'waiting: stale line\n' > "$MDTWII_CACHE/em-jobA.out"
+prebash "kill 5000"
+blocks "H12 router: desk-em.sh below the router refused, whatever the log says" "H12"
+pre TaskStop task_id bg123 "$WORK/other" "$TR"
+blocks "H12 router: TaskStop with desk-em.sh below the router refused" "H12"
+proc_del 5003
+proc_add 5004 1 bash "$EMSH" jobA abcdef1234567 Filter
+printf 'Unity started\n' > "$MDTWII_CACHE/em-jobA.out"
+prebash "kill 5000"
+blocks "H12 router: desk-em.sh of the same job cut loose from the router refused" "H12"
+proc_del 5004
+proc_add 5005 1 bash "$EMSH" jobB abcdef7654321 Filter
+prebash "kill 5000"
+allows "H12 router: another job's desk-em.sh does not hold this one"
+prebash "kill 5005"
+blocks "H12 router: plain desk-em.sh keeps the old rule" "H12"
+proc_del 5005
+rm -f "$MDTWII_PROC_ROOT/5001/stat"
+prebash "kill 5000"
+blocks "H12 router: unreadable process tree refused" "H12"
+pre TaskStop task_id bg123 "$WORK/other" "$TR"
+blocks "H12 router: TaskStop with an unreadable process tree refused" "H12"
+proc_del 5000 5001 5002 6000
+
 # ---- H13 desk 27 owner
 MAILBOX_SESSION=michael/s/mdtwii-27-desk prebash "$HOME/.claude/skills/cfn-tmux-agents/execute.sh spawn claude lane1"
 blocks "H13: desk 27 spawn without --owner blocked" "H13"
