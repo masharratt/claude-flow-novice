@@ -112,6 +112,10 @@ as_mail_addr() {
   return 0
 }
 
+# as_self_addr ADDR SESSION: the lane's owner is the lane itself (spawned with its own name as
+# owner). Such mail only woke the lane ("lane X has waited 34 min: answer it"), ~770 a day.
+as_self_addr() { [ "$1" = "$(as_mail_addr "$2")" ]; }
+
 as_host() { uname -n 2>/dev/null | cut -d. -f1; }
 
 # as_detail TEXT: one line, at most AS_DETAIL_MAX characters.
@@ -252,6 +256,7 @@ as_transition() {
         addr=$(as_mail_addr "$AS_OWNER")
         if jq -e --arg k "$key" 'index($k) != null' <<<"$mailed" >/dev/null 2>&1; then mail=dup
         elif [ -z "$addr" ]; then mail=no-address
+        elif as_self_addr "$addr" "$session"; then mail=self
         elif [ $((now - last_mail)) -lt "$AS_FLAP_SECS" ]; then mail=suppressed-flap
         else
           mail=sent; last_mail="$now"
@@ -312,7 +317,7 @@ as_nudge() {
   if [ "$cur" = "$st" ] && [ "$seq" != "$ns" ]; then
     tmp="$f.tmp.$$"
     if jq --argjson q "$seq" '.nudged_seq = $q' "$f" > "$tmp" 2>/dev/null && mv -f "$tmp" "$f"; then
-      [ "$ns" != legacy ] && [ -n "$addr" ] && send=1
+      [ "$ns" != legacy ] && [ -n "$addr" ] && ! as_self_addr "$addr" "$s" && send=1
     else rm -f "$tmp"; fi
   fi
   as_unlock

@@ -367,6 +367,16 @@ check_eq "older detached working write leaves done" "$(field lane-g .state)" "do
 run_hook "$H_CLAUDE" "$PRE8" MAILBOX_SESSION=lane-g CFN_LANE_OWNER=michael/s/boss
 check_eq "same call without AS_EVENT_EPOCH moves to working" "$(field lane-g .state)" "working"
 
+echo "== a lane recorded as its own owner is never mailed to itself"
+before=$(mails)
+SELF_LANE=(MAILBOX_SESSION=lane-self CFN_LANE_OWNER=michael/s/lane-self)
+run_hook "$H_CLAUDE" '{"hook_event_name":"UserPromptSubmit","session_id":"s9","cwd":"/tmp","prompt":"go"}' "${SELF_LANE[@]}"
+run_hook "$H_CLAUDE" '{"hook_event_name":"PreToolUse","session_id":"s9","cwd":"/tmp","tool_name":"AskUserQuestion","tool_input":{"questions":[{"question":"Which?","options":[]}]}}' "${SELF_LANE[@]}"
+check_eq "self-owned lane is waiting" "$(field lane-self .state)" "waiting"
+check_eq "no transition mail to itself" "$(mails)" "$before"
+NOW=$((NOW + 3600)); CFN_AGENT_STATUS_NOW="$NOW" bash "$CLI" check >/dev/null
+check_lacks "no nudge mail to itself" "$(cat "$MAIL_LOG")" "[send] [michael/s/lane-self]"
+
 echo
 echo "cfn-agent-status: $PASS passed, $FAIL failed"
 [ "$FAIL" -eq 0 ]
