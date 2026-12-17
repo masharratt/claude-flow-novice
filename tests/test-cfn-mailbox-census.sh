@@ -8,7 +8,10 @@ CEN="$ROOT/.claude/skills/cfn-mailbox-census/census.sh"
 PASS=0; FAIL=0
 ok() { PASS=$((PASS+1)); echo "PASS: $1"; }
 bad() { FAIL=$((FAIL+1)); echo "FAIL: $1"; }
-TD=$(mktemp -d); trap 'rm -rf "$TD"' EXIT
+# shellcheck source=../.claude/cfn-scripts/lib/safe-rm.sh
+source "$ROOT/.claude/cfn-scripts/lib/safe-rm.sh" || exit 1
+TD=$(mktemp -d "${TMPDIR:-/tmp}/census.XXXXXX") || exit 1
+trap 'cfn_safe_rm_tmp "$TD"' EXIT
 mkdir -p "$TD/bin" "$TD/caller"
 head -c 300000 /dev/zero > "$TD/blob"
 # Direct interpreter path: an env shebang would rename the process to python3.
