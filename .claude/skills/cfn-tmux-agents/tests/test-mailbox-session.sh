@@ -77,6 +77,18 @@ case "$CAP" in *"mbx=unset"*) ok "non-mailbox lane name: MAILBOX_SESSION left un
 OUT=$("$EXE" spawn lane6 --socket "$SOCK" --bin "$TD/eng" --cwd "$TD/repo" --dry-run 2>&1 || true)
 case "$OUT" in *"MAILBOX_SESSION=lane6"*) ok "dry-run shows MAILBOX_SESSION" ;; *) bad "dry-run omits it: ${OUT:0:300}" ;; esac
 
+# A lane is never its own owner (2026-12-16): MDTWII start-worker.sh ran spawn with
+# MAILBOX_SESSION=<lane>, so the owner default became the lane itself and its
+# "waited 34 min: answer it" nudges went back to the lane (~770 a day).
+dry() { local name="$1"; shift; env -u MAILBOX_SESSION "$@" "$EXE" spawn "$name" --socket "$SOCK" --bin "$TD/eng" --cwd "$TD/repo" --dry-run 2>&1 || true; }
+OUT=$(dry lane7 MAILBOX_SESSION=lane7)
+case "$OUT" in *"CFN_LANE_OWNER=lane7"*) bad "default owner is the lane itself: ${OUT:0:300}" ;; *) ok "spawner named as the lane: no self owner" ;; esac
+case "$OUT" in *"owner"*"lane7"*"itself"*) ok "self owner dropped with a warning" ;; *) bad "no self-owner warning: ${OUT:0:300}" ;; esac
+OUT=$("$EXE" spawn lane8 --socket "$SOCK" --bin "$TD/eng" --cwd "$TD/repo" --owner michael/s/lane8 --dry-run 2>&1 || true)
+case "$OUT" in *"CFN_LANE_OWNER="*) bad "explicit self address kept: ${OUT:0:300}" ;; *) ok "--owner <own address> dropped" ;; esac
+OUT=$(dry lane9 MAILBOX_SESSION=mdtwii-master)
+case "$OUT" in *"CFN_LANE_OWNER=mdtwii-master"*) ok "control: spawner's name is still the default owner" ;; *) bad "control owner missing: ${OUT:0:300}" ;; esac
+
 # Trust prompt patterns, any case (Codex 0.171: "Trust this folder?").
 source "$SKILL_DIR/lib/common.sh"
 re=$(_ta_trust_re codex)

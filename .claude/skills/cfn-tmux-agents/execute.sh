@@ -339,7 +339,7 @@ cmd_spawn() {
   # (waiting/done/stuck/ended) to whoever started it. Default: this session's
   # mailbox name; none known -> the hook falls back to <project>-master.
   local own_line
-  own_line=$(_ta_owner_lines "$owner") || _ta_die 64 "spawn: bad --owner or CFN_TASK_ID (reason above)"
+  own_line=$(_ta_owner_lines "$owner" "$name") || _ta_die 64 "spawn: bad --owner or CFN_TASK_ID (reason above)"
   if [ -n "$own_line" ]; then
     resolved="${resolved:+$resolved$'\n'}$own_line"
     [ "$dry_run" != 1 ] || printf '# pane env (launch script): %s\n' $own_line

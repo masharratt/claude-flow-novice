@@ -458,9 +458,15 @@ _ta_mailbox_session_line() {
 # master env has one) for the pane env, one per line. OWNER defaults to this
 # session's MAILBOX_SESSION; neither -> nothing (cfn-agent-status falls back to
 # <project>-master). Owner is a mailbox address or name ([a-z0-9-/]); a bad
-# value returns 1 so spawn refuses.
+# value returns 1 so spawn refuses. LANE: an owner naming the lane itself
+# (bare name or */s/<lane>) is dropped with a warning: its nudges only woke the
+# lane (MDTWII start-worker.sh spawned with MAILBOX_SESSION=<lane>, 2026-12-16).
 _ta_owner_lines() {
-  local owner="${1:-${MAILBOX_SESSION:-}}" task="${CFN_TASK_ID:-}" lines=""
+  local owner="${1:-${MAILBOX_SESSION:-}}" lane="${2:-}" task="${CFN_TASK_ID:-}" lines=""
+  if [ -n "$owner" ] && [ -n "$lane" ] && [ "${owner##*/}" = "$lane" ]; then
+    echo "WARN spawn: owner '$owner' is the lane itself; left unset (pass --owner <who started it>)" >&2
+    owner=""
+  fi
   if [ -n "$owner" ]; then
     [[ "$owner" =~ ^[a-z0-9-]+(/[a-z0-9-]+){0,2}$ ]] || { echo "ERROR spawn: owner '$owner' must be a mailbox address or name ([a-z0-9-/])" >&2; return 1; }
     lines="CFN_LANE_OWNER=$owner"
