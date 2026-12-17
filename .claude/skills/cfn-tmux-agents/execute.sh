@@ -104,7 +104,7 @@ _ta_next_arg() { # _ta_next_arg FLAG NAME — die 2 when a flag lacks its value
 
 cmd_spawn() {
   local name="" engine="" model="" cwd="" prompt="" prompt_file="" dry_run=0 sandbox_off=0
-  local bin_ov="" args_ov="" banner_ov="" trust_timeout="" banner_timeout="" owner=""
+  local bin_ov="" args_ov="" banner_ov="" trust_timeout="" banner_timeout="" owner="" cpu_cap=""
   while [ $# -gt 0 ]; do
     case "$1" in
       --engine)      _ta_next_arg "$1" "${2:-}"; engine="$2"; shift 2 ;;
@@ -129,6 +129,8 @@ cmd_spawn() {
       --no-sandbox)  sandbox_off=1; shift ;;
       --owner)       _ta_next_arg "$1" "${2:-}"; owner="$2"; shift 2 ;;
       --owner=*)     owner="${1#--owner=}"; shift ;;
+      --cpu-cap)     _ta_next_arg "$1" "${2:-}"; cpu_cap="$2"; shift 2 ;;
+      --cpu-cap=*)   cpu_cap="${1#--cpu-cap=}"; shift ;;
       -*)            _ta_die 64 "spawn: unknown option $1" ;;
       *)             [ -z "$name" ] || _ta_die 64 "spawn: unexpected argument $1"
                      name="$1"; shift ;;
@@ -136,6 +138,8 @@ cmd_spawn() {
   done
 
   [ -n "$name" ] || _ta_die 64 "usage: execute.sh spawn NAME [options]"
+  [ -z "$cpu_cap" ] || [[ "$cpu_cap" =~ ^[1-9][0-9]{0,2}$ ]] \
+    || _ta_die 64 "spawn: --cpu-cap wants a whole number of cores from 1 to 999, got '$cpu_cap'"
   [[ "$name" =~ ^[A-Za-z0-9][A-Za-z0-9_.-]*$ ]] \
     || _ta_die 64 "spawn: bad session name '$name' (allowed: letters, digits, dot, dash, underscore)"
   # Per-lane server unless a socket was forced (lib/common.sh explains why).
@@ -410,7 +414,16 @@ cmd_spawn() {
   else
     echo "WARN spawn: $safe_bin/rm not found; lane runs without the rm guard" >&2
   fi
-  pane_cmd="${uv:+unset$uv; }${path_pre}exec $bin_q"
+  # --cpu-cap: the lane runs in its own CPU-capped user scope, set up here,
+  # outside the lane's sandbox, so the lane never needs the user D-Bus (which
+  # would let it start programs outside its sandbox). systemd-run --scope
+  # execs the engine in place: the pane pid stays the engine.
+  local cap_pre="" sdrun="${TMUX_AGENTS_SYSTEMD_RUN:-systemd-run}"
+  if [ -n "$cpu_cap" ]; then
+    cap_pre="$(printf '%q' "$sdrun") --user --scope --quiet --collect --unit=$(printf '%q' "$TA_CPU_CAP_UNIT_PREFIX$name") -p CPUQuota=$((cpu_cap * 100))% -- "
+    [ "$dry_run" != 1 ] || echo "# lane CPU cap: $cpu_cap cores in user scope $TA_CPU_CAP_UNIT_PREFIX$name.scope"
+  fi
+  pane_cmd="${uv:+unset$uv; }${path_pre}exec ${cap_pre}$bin_q"
 
   [ -n "$trust_timeout" ] || trust_timeout=$(_ta_env_seconds TMUX_AGENTS_TRUST_TIMEOUT 15)
   [ -n "$banner_timeout" ] || banner_timeout=$(_ta_env_seconds TMUX_AGENTS_BANNER_TIMEOUT 20)
@@ -440,6 +453,11 @@ cmd_spawn() {
     _ta_die 66 "spawn: a session '$name' is still alive on the legacy socket $TA_LEGACY_SOCK; kill it or pick another name"
   fi
   _ta_tmux_server_warn "$TA_SOCK"
+  if [ -n "$cpu_cap" ]; then
+    local probe_err
+    probe_err=$("$sdrun" --user --scope --quiet --collect true 2>&1) \
+      || _ta_die 66 "spawn: --cpu-cap needs systemd-run --user --scope ('$sdrun'), which failed here: ${probe_err:-no output}"
+  fi
 
   if [ -n "$outbox" ]; then
     (umask 077 && mkdir -p "$outbox") && chmod 700 "$outbox" \

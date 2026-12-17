@@ -29,6 +29,8 @@ _ta_socket() {
 # TA_FORCED=1 (set by execute.sh main) means one socket for everything.
 TA_LEGACY_SOCK="tmux-agents"
 TA_FORCED=0
+# spawn --cpu-cap: the lane's user scope is <prefix><lane>.scope (MDTWII's router matches it).
+TA_CPU_CAP_UNIT_PREFIX="cfn-lane-"
 
 # _ta_lane_sock NAME -> the per-lane socket name for NAME.
 _ta_lane_sock() {

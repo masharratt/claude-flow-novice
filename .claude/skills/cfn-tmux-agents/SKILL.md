@@ -125,7 +125,7 @@ Subcommands and flags:
 
 | Command | Args | Notes |
 |---|---|---|
-| `spawn` | `NAME` | `--engine claude-sub\|glm\|glm-open\|glm-full\|codex\|codex-render\|gemini-neon\|gemini-carbon`, `--model M`, `--cwd DIR` (default git toplevel), `--prompt TEXT` or `--prompt-file F`, `--socket S`, `--owner ADDR` (pane gets `CFN_LANE_OWNER`, default this session's `MAILBOX_SESSION`, plus `CFN_TASK_ID` when set; read by cfn-agent-status; codex lanes also get its notify hook chained to codex-mail.sh), `--trust-timeout S`, `--banner-timeout S`, `--dry-run`, `--bin`/`--args`/`--banner-regex` (custom engine; for `glm`/`glm-open` a `--bin` other than `zai-fence.sh` replaces only the program inside the fence, so `--engine glm --bin claude` runs `zai-fence.sh claude --model ...`; glm never runs unfenced; a `--bin` named `zai-fence.sh` must be the installed wrapper (realpath match) or spawn refuses with 66) |
+| `spawn` | `NAME` | `--engine claude-sub\|glm\|glm-open\|glm-full\|codex\|codex-render\|gemini-neon\|gemini-carbon`, `--model M`, `--cwd DIR` (default git toplevel), `--prompt TEXT` or `--prompt-file F`, `--socket S`, `--cpu-cap CORES` (1-999: the lane runs in user scope `cfn-lane-<NAME>.scope` with `CPUQuota=CORES*100%`, set up by spawn outside the sandbox via `systemd-run --user --scope`; spawn refuses 66 when that scope cannot start; the lane itself never gets the user D-Bus, which would let it start programs outside its sandbox), `--owner ADDR` (pane gets `CFN_LANE_OWNER`, default this session's `MAILBOX_SESSION`, plus `CFN_TASK_ID` when set; read by cfn-agent-status; codex lanes also get its notify hook chained to codex-mail.sh), `--trust-timeout S`, `--banner-timeout S`, `--dry-run`, `--bin`/`--args`/`--banner-regex` (custom engine; for `glm`/`glm-open` a `--bin` other than `zai-fence.sh` replaces only the program inside the fence, so `--engine glm --bin claude` runs `zai-fence.sh claude --model ...`; glm never runs unfenced; a `--bin` named `zai-fence.sh` must be the installed wrapper (realpath match) or spawn refuses with 66) |
 | `send` | `NAME TEXT...` | follow-up: literal text, 1s, separate Enter |
 | `status` | `[NAME]` | alive/DEAD + last lines; all sessions when NAME omitted |
 | `capture` | `NAME` | `--lines N` (default 40) |
@@ -136,6 +136,7 @@ Subcommands and flags:
 Env knobs: `TMUX_AGENTS_SOCKET` (unset = per-lane servers; set = force that one socket),
 `TMUX_AGENTS_UNSANDBOXED` (1 = run claude workers when the sandbox cannot be built),
 `TMUX_AGENTS_SANDBOX_OFF` (1 = sandbox off even when buildable; same as `--no-sandbox`),
+`TMUX_AGENTS_SYSTEMD_RUN` (the systemd-run used by `--cpu-cap`; tests point it at a fake),
 `TMUX_AGENTS_ALLOW_WRITE` (extra writable paths), `TMUX_AGENTS_OUTBOX_ROOT`
 (default `/tmp/tmux-agents-<uid>`),
 `TMUX_AGENTS_TRUST_TIMEOUT` (15), `TMUX_AGENTS_BANNER_TIMEOUT` (20),
