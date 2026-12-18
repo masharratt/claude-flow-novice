@@ -11,6 +11,15 @@ Last Updated: 2025-12-01
 
 ## Active Items
 
+### P3-GIFENC: In-browser GIF export for HyperFrames previews
+**Priority**: P3 (Nice to have)
+**Created**: 2026-12-17
+**Category**: Feature
+**Description**: Use gifenc (github.com/mattdesl/gifenc, MIT, ~9KB, no deps) to add "export as GIF" inside the HyperFrames preview or a portal page, for Slack posts and README previews.
+**Rationale**: Deferred. Command-line GIFs already work through ffmpeg (palettegen), so gifenc only adds value for export inside a browser page; no current page needs that.
+**Trigger**: A page (HyperFrames preview, Nitpicky portal, wiki portal) needs a GIF without a server-side ffmpeg step.
+**Status**: Backlogged
+
 ### P2-001: Fix SERP Pattern Analyst Test Suite (49 failures)
 **Priority**: P2 (Medium)
 **Created**: 2025-12-01
