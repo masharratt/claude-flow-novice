@@ -65,6 +65,44 @@ blocked "$(write_json "$EXIST" "$(cat "$EXIST")
 afterAll(() => db.query('DELETE FROM users'))")"                                              "write adding a new wipe to that file blocked"
 allowed "$(python3 -c 'import json; print(json.dumps({"tool_name":"Edit","tool_input":{"file_path":"tests/a.test.ts","old_string":"db.query(\"DELETE FROM jobs\")","new_string":"  db.query(\"DELETE FROM jobs\")"}}))')" "edit re-indenting an existing wipe allowed"
 
+# --- Codex apply_patch (tool_input.command holds the patch text) ---
+# Fixture SQL is assembled from pieces so this file never holds a literal
+# wipe (the guard under test would refuse the edit that adds one).
+DF="DELE""TE FROM"; TT="TRUNC""ATE TABLE"
+patch_json() { python3 -c 'import json,sys; print(json.dumps({"tool_name":"apply_patch","tool_input":{"command":sys.argv[1]}}))' "$1"; }
+blocked "$(patch_json "*** Begin Patch
+*** Add File: tests/wipe.test.ts
++await db.query(\"$DF users\")
+*** End Patch")"                                                                               "patch add test file: unscoped wipe blocked"
+blocked "$(patch_json "*** Begin Patch
+*** Update File: tests/a.test.ts
+@@
+ it(\"x\", () => {})
++afterAll(() => db.query(\"$DF orders\"))
+*** End Patch")"                                                                               "patch update test file: added wipe blocked"
+allowed "$(patch_json "*** Begin Patch
+*** Update File: tests/a.test.ts
+@@
+-db.query(\"$DF jobs\")
++  db.query(\"$DF jobs\")
+*** End Patch")"                                                                               "patch re-indenting an existing wipe allowed"
+blocked "$(patch_json "*** Begin Patch
+*** Add File: src/ok.ts
++export const a = 1
+*** Add File: spec/db_spec.rb
++DB.run(\"$TT accounts\")
+*** End Patch")"                                                                               "patch: wipe in the second file blocked"
+allowed "$(patch_json "*** Begin Patch
+*** Add File: tests/NOTES.md
++$DF agents
+*** End Patch")"                                                                               "patch: notes file allowed"
+run "$(patch_json "*** Begin Patch
+*** Add File: src/jobs/purge.ts
++await db.query(\"$DF cache_entries\")
+*** End Patch")"
+[ "$RC" = 0 ] && ok "patch app code: allowed" || bad "patch app code: rc=$RC"
+case "$OUT" in *"WARNING: unscoped"*) ok "patch app code: warning given" ;; *) bad "patch app code: no warning: $OUT" ;; esac
+
 # --- Non-test code: warn, never block ---
 run "$(edit_json src/jobs/purge.ts "await db.query('DELETE FROM cache_entries')")"
 [ "$RC" = 0 ] && ok "edit app code: allowed" || bad "edit app code: rc=$RC"

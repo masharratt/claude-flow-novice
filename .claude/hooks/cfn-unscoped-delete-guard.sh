@@ -8,6 +8,8 @@
 #   - Edit/Write/MultiEdit of TEST code adding an unscoped DELETE, a TRUNCATE,
 #     or an ORM wipe (deleteMany() / deleteMany({}) / .truncate()): BLOCK.
 #   - The same in non-test code: allow with a warning (purge jobs exist).
+#   - Codex apply_patch (tool_input.command = patch text): each added or
+#     updated file is judged like an Edit (+ lines new, - lines old).
 # Added 2026-12-04 because glm lanes sometimes run outside the zai-fence
 # sandbox and weaker models skip prose rules.
 #
@@ -80,18 +82,6 @@ if tool == "Bash":
               "truly intended, stop and ask the user to run it themselves." % hits[0])
     sys.exit(0)
 
-if tool not in ("Edit", "Write", "MultiEdit"):
-    sys.exit(0)
-
-path = ti.get("file_path") or ti.get("path") or ""
-if tool == "Write":
-    texts = [ti.get("content") or ""]
-elif tool == "Edit":
-    texts = [ti.get("new_string") or ""]
-else:
-    texts = [(e or {}).get("new_string") or "" for e in (ti.get("edits") or []) if isinstance(e, dict)]
-text = "\n".join(t for t in texts if isinstance(t, str))
-
 def wipes(t):
     out = unscoped_deletes(t)
     out += [" ".join(m.group(0).split()) for m in TRUNCATE_TABLE_RE.finditer(t)]
@@ -99,47 +89,92 @@ def wipes(t):
     out += [m.group(0) for m in ORM_WIPE_RE.finditer(t)]
     return out
 
-p = path.replace("\\", "/").lower()
-name = p.rsplit("/", 1)[-1]
-if re.search(r"\.(md|txt|rst|log|csv)$", name):
-    sys.exit(0)   # notes and reports, not code
+def judge(path, text, before):
+    """Wipes this change ADDS to one file: ("block", msg), ("warn", msg) or None.
+    What the old text or the file on disk already held passes, so rewriting a
+    legacy file is not blocked."""
+    p = path.replace("\\", "/").lower()
+    name = p.rsplit("/", 1)[-1]
+    if re.search(r"\.(md|txt|rst|log|csv)$", name):
+        return None   # notes and reports, not code
+    old = {}
+    for w in wipes(before):
+        old[w] = old.get(w, 0) + 1
+    found = []
+    for w in wipes(text):
+        if old.get(w, 0) > 0:
+            old[w] -= 1
+        else:
+            found.append(w)
+    if not found:
+        return None
+    is_test = bool(
+        re.search(r"(^|/)(tests?|__tests__|specs?|e2e|fixtures?|testdata|test-utils)/", p)
+        or re.search(r"\.(test|spec)\.[a-z0-9]+$", name)
+        or re.match(r"(test_.*|.*_test|.*_spec|conftest)\.[a-z0-9]+$", name)
+        or "teardown" in name
+    )
+    if is_test:
+        return ("block", "BLOCKED: unscoped data wipe in test code (%s): %s\n"
+                "Test databases are not isolated. Every DELETE needs a WHERE that targets rows the "
+                "test created (test-%% markers, example.com, synthetic ids); no TRUNCATE, no "
+                "deleteMany({}). See ~/.claude/references/test-db-safety.md." % (path, found[0]))
+    return ("warn", "WARNING: unscoped data wipe in %s: %s. Make sure this is meant to remove every row; "
+            "it is blocked in test code." % (path, found[0]))
 
-# Only wipes this change ADDS count: what the old text or the file on disk
-# already held passes, so rewriting a legacy file is not blocked.
-before = ""
-if tool == "Edit":
-    before = ti.get("old_string") or ""
-elif tool == "MultiEdit":
-    before = "\n".join((e or {}).get("old_string") or "" for e in (ti.get("edits") or []) if isinstance(e, dict))
-if tool in ("Write", "MultiEdit") and path:
-    try:
-        with open(path, errors="ignore") as fh:
-            before += "\n" + fh.read()
-    except OSError:
-        pass
-old = {}
-for w in wipes(before):
-    old[w] = old.get(w, 0) + 1
-found = []
-for w in wipes(text):
-    if old.get(w, 0) > 0:
-        old[w] -= 1
+def patch_files(patch):
+    """Codex apply_patch text -> [(path, added text, removed text)] for added and updated files."""
+    files, cur = [], None
+    for line in patch.split("\n"):
+        m = re.match(r"\*\*\* (Add|Update|Delete) File: (.+)$", line)
+        if m:
+            cur = None if m.group(1) == "Delete" else [m.group(2).strip(), [], []]
+            if cur:
+                files.append(cur)
+            continue
+        if cur is None or line.startswith("*** "):
+            continue
+        if line.startswith("+"):
+            cur[1].append(line[1:])
+        elif line.startswith("-"):
+            cur[2].append(line[1:])
+    return [(f[0], "\n".join(f[1]), "\n".join(f[2])) for f in files]
+
+if tool == "apply_patch":
+    patch = ti.get("command") or ti.get("input") or ""
+    changes = patch_files(patch) if isinstance(patch, str) else []
+elif tool in ("Edit", "Write", "MultiEdit"):
+    path = ti.get("file_path") or ti.get("path") or ""
+    if tool == "Write":
+        texts = [ti.get("content") or ""]
+    elif tool == "Edit":
+        texts = [ti.get("new_string") or ""]
     else:
-        found.append(w)
-if not found:
+        texts = [(e or {}).get("new_string") or "" for e in (ti.get("edits") or []) if isinstance(e, dict)]
+    text = "\n".join(t for t in texts if isinstance(t, str))
+    before = ""
+    if tool == "Edit":
+        before = ti.get("old_string") or ""
+    elif tool == "MultiEdit":
+        before = "\n".join((e or {}).get("old_string") or "" for e in (ti.get("edits") or []) if isinstance(e, dict))
+    if tool in ("Write", "MultiEdit") and path:
+        try:
+            with open(path, errors="ignore") as fh:
+                before += "\n" + fh.read()
+        except OSError:
+            pass
+    changes = [(path, text, before)]
+else:
     sys.exit(0)
-is_test = bool(
-    re.search(r"(^|/)(tests?|__tests__|specs?|e2e|fixtures?|testdata|test-utils)/", p)
-    or re.search(r"\.(test|spec)\.[a-z0-9]+$", name)
-    or re.match(r"(test_.*|.*_test|.*_spec|conftest)\.[a-z0-9]+$", name)
-    or "teardown" in name
-)
-if is_test:
-    block("BLOCKED: unscoped data wipe in test code (%s): %s\n"
-          "Test databases are not isolated. Every DELETE needs a WHERE that targets rows the "
-          "test created (test-%% markers, example.com, synthetic ids); no TRUNCATE, no "
-          "deleteMany({}). See ~/.claude/references/test-db-safety.md." % (path, found[0]))
-print("WARNING: unscoped data wipe in %s: %s. Make sure this is meant to remove every row; "
-      "it is blocked in test code." % (path, found[0]))
+
+warnings = []
+for path, text, before in changes:
+    verdict = judge(path, text, before)
+    if verdict and verdict[0] == "block":
+        block(verdict[1])
+    if verdict:
+        warnings.append(verdict[1])
+for w in warnings:
+    print(w)
 sys.exit(0)
 '

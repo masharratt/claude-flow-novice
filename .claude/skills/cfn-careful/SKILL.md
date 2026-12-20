@@ -96,6 +96,10 @@ Active only when registered as a Bash PreToolUse hook in `~/.claude/settings.jso
 not register it; a machine without that entry runs unguarded.
 `tests/test-hook-security.sh` reports "NOT registered" when it is missing.
 
+## Codex sessions
+
+Codex 0.179+ runs the same guards from `~/.codex/hooks.json` (machine-local): `cfn-careful-guard.sh` on `^Bash$` (Codex honours the trash rewrite in `updatedInput`), `cfn-unscoped-delete-guard.sh` on `^(Bash|apply_patch)$`, and `cfn-codex-patch-delete-guard.sh` on `^apply_patch$`, because Codex can delete a file inside a patch (`*** Delete File:`) where no shell rm is seen. That guard lets a delete through only when git can restore the file, and otherwise points Codex at `rm`, which goes to the trash. Codex skips a new or changed hook until it is trusted (`/hooks`, key `t`); running Codex windows load hooks only at startup. Live-tested 2026-12-19.
+
 ## The guard scans the whole command string, heredoc body included
 
 `cfn-careful-guard.sh` has no notion of quoted or heredoc content, so it cannot tell prose
