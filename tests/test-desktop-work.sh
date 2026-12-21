@@ -1,7 +1,8 @@
 #!/usr/bin/env bash
 # tests/test-desktop-work.sh
 # Desktop "work" layout: one tmux session per project, one window per Claude chat, a snapshot
-# timer that records every chat, and an automatic restore after reboot that resumes each chat.
+# timer that records every chat (Claude and Codex), and an automatic restore after reboot that
+# resumes each chat.
 # Offline: a private tmux socket (-L) and a fake claude that registers itself the way the real
 # one does (~/.claude/sessions/<pid>.json with pid, sessionId, cwd, procStart). Never touches the
 # default tmux socket or real chats.
@@ -146,6 +147,89 @@ work restore
 check_eq "no snapshot: exit 0" "$RC" "0"
 check_eq "no snapshot: still marks this boot done" "$(cat "$STATE/restored-boot")" "boot-4"
 mv "$TEST_TMP/snap.bak" "$SNAP"
+
+echo "== codex windows: snapshot"
+# Fake codex: like the real CLI it holds its conversation file (rollout) open once a turn has
+# run; a fresh window that has not run a turn has no file yet. It logs cwd, mail name, whether
+# OPENAI_API_KEY reached it, and its argv. A subagent rollout is held open too, as real Codex does.
+t kill-server >/dev/null 2>&1 || true; sleep 0.3; find "$SESS" -name '*.json' -delete; : > "$LOG"
+CXR="$TEST_TMP/rollouts"; mkdir -p "$CXR"; CXLOG="$TEST_TMP/codex-calls"; : > "$CXLOG"
+LNLOG="$TEST_TMP/launcher-calls"; : > "$LNLOG"
+export CXR CXLOG LNLOG WORK_CODEX="$BIN/codex"
+cat > "$BIN/codex" <<'EOF'
+#!/usr/bin/env bash
+id=""; prev=""
+for a in "$@"; do [ "$prev" = resume ] && id="$a"; prev="$a"; done
+[ -n "$id" ] || id="${FAKE_CODEX_ID:-}"
+printf '%s|%s|%s|%s\n' "$PWD" "${MAILBOX_SESSION:-}" "${OPENAI_API_KEY:+KEY}" "$*" >> "$CXLOG"
+if [ -n "$id" ]; then
+  s="$CXR/rollout-2026-01-01T00-00-00-sub-$id.jsonl"
+  printf '{"type":"session_meta","payload":{"id":"sub-%s","thread_source":"subagent"}}\n' "$id" > "$s"
+  exec 8<"$s"
+  f="$CXR/rollout-2026-01-01T00-00-00-$id.jsonl"
+  [ -f "$f" ] || printf '{"type":"session_meta","payload":{"id":"%s","thread_source":"user"}}\n' "$id" > "$f"
+  exec 7<"$f"
+fi
+sleep 600 & wait
+EOF
+chmod +x "$BIN/codex"
+# Fake codex-mail.sh launcher: runs codex in the foreground with its own flags, like the real one.
+cat > "$BIN/codex-mail.sh" <<EOF
+#!/usr/bin/env bash
+printf '%s\n' "\$*" >> "\$LNLOG"
+name=""; [ "\$1" = --name ] && { name=\$2; shift 2; }; [ "\$1" = -- ] && shift
+MAILBOX_SESSION="\$name" "$BIN/codex" -c notify=x "\$@"
+EOF
+chmod +x "$BIN/codex-mail.sh"
+wait_codex() { local _; for _ in $(seq 50); do [ "$(wc -l < "$CXLOG")" -ge "$1" ] && return 0; sleep 0.1; done; return 1; }
+echo boot-5 > "$BOOT"; echo boot-5 > "$STATE/restored-boot"
+# A: resumed desk with mail name, flags and a start prompt. Lives in session "desks", folder Alpha.
+t new-session -d -s desks -n astra-a -c "$PROJ/Alpha" "env MAILBOX_SESSION=desk-a $BIN/codex resume cx-a1 -m astra -c x=1 -s danger-full-access 'go on'; exec bash"
+# B: fresh codex that has run a turn; --add-dir must come back as writable roots (resume rejects it).
+t new-window -t desks: -n astra-b -c "$PROJ/beta-two" "FAKE_CODEX_ID=cx-b1 $BIN/codex -m astra --add-dir /tmp/extra 'first prompt'"
+# C: codex exec is a one-shot job, not a chat.
+t new-window -t desks: -n job -c "$PROJ/Alpha" "FAKE_CODEX_ID=cx-c1 $BIN/codex exec 'do stuff'"
+# D: started through the mail launcher.
+t new-window -t desks: -n mail-d -c "$PROJ/Alpha" "$BIN/codex-mail.sh --name desk-d -- resume cx-d1 -m astra"
+# E: fresh window with no turn yet: nothing to resume.
+t new-window -t desks: -n fresh -c "$PROJ/Alpha" "$BIN/codex -m astra"
+# Plus one claude chat, to show both kinds share one snapshot.
+t new-window -t desks: -n claude -c "$PROJ/Alpha" "$BIN/fake-claude --resume id-c9"
+wait_codex 5 || fail "fake codex windows started" "$(cat "$CXLOG")"
+wait_chats 1 || fail "claude in codex test registered"
+work snapshot
+check_eq "codex snapshot: exit 0" "$RC" "0"
+check_eq "codex: records chats with a conversation (A B D + claude)" "$(jq -r '[.chats[].session_id] | sort | join(",")' "$SNAP" 2>/dev/null)" "cx-a1,cx-b1,cx-d1,id-c9"
+check_eq "codex: kind recorded" "$(jq -r '.chats[] | select(.session_id=="cx-a1") | .kind' "$SNAP" 2>/dev/null)" "codex"
+check_eq "codex: main thread, not the subagent" "$(jq -r '.chats[] | select(.window=="astra-b") | .session_id' "$SNAP" 2>/dev/null)" "cx-b1"
+check_eq "codex: mail name recorded" "$(jq -r '.chats[] | select(.session_id=="cx-a1") | .mailbox' "$SNAP" 2>/dev/null)" "desk-a"
+check_eq "codex: flags kept, prompt and resume id dropped" "$(jq -c '.chats[] | select(.session_id=="cx-a1") | .args' "$SNAP" 2>/dev/null)" '["-m","astra","-c","x=1","-s","danger-full-access"]'
+check_eq "codex: launcher recorded" "$(jq -r '.chats[] | select(.session_id=="cx-d1") | .launcher' "$SNAP" 2>/dev/null)" "$BIN/codex-mail.sh"
+check_eq "codex: cwd recorded" "$(jq -r '.chats[] | select(.session_id=="cx-b1") | .cwd' "$SNAP" 2>/dev/null)" "$PROJ/beta-two"
+
+echo "== codex windows: restore"
+t kill-server; sleep 0.3; find "$SESS" -name '*.json' -delete; : > "$LOG"; : > "$CXLOG"; : > "$LNLOG"
+echo boot-6 > "$BOOT"
+set +e; OUT=$(HOME="$H" OPENAI_API_KEY=sk-test bash "$WORK" restore 2>&1); RC=$?; set -e
+check_eq "codex restore: exit 0" "$RC" "0"
+wait_codex 3 || fail "codex windows restored" "$(cat "$CXLOG")"
+wait_chats 1 || fail "claude restored next to codex"
+CX=$(cat "$CXLOG")
+check_has "A resumed with its flags, in its folder, with its mail name" "$CX" "$PROJ/Alpha|desk-a||resume cx-a1 -m astra -c x=1 -s danger-full-access"
+check_lacks "start prompt not replayed" "$CX" "go on"
+check_has "B resumed, add-dir turned into writable roots" "$CX" "$PROJ/beta-two|||resume cx-b1 -m astra -c sandbox_workspace_write.writable_roots=[\"/tmp/extra\"]"
+check_lacks "OPENAI_API_KEY never reaches codex" "$CX" "|KEY|"
+check_has "D restarted through its mail launcher" "$(cat "$LNLOG")" "--name desk-d -- resume cx-d1 -c notify=x -m astra"
+check_lacks "exec job not restored" "$CX" "cx-c1"
+check_has "codex windows keep their session and name" "$(windows)" "desks:astra-a desks:astra-b"
+check_has "claude chat restored too" "$(cat "$LOG")" "--resume id-c9"
+
+echo "== codex windows: restore is idempotent"
+: > "$CXLOG"; : > "$LNLOG"
+work restore
+sleep 0.5
+check_eq "second restore starts no codex" "$(cat "$CXLOG")" ""
+check_has "reports codex chats as running" "$OUT" "already running 4"
 
 echo "== open (dsp/dspr): new window in the project's session"
 t kill-server; sleep 0.3; find "$SESS" -name '*.json' -delete; : > "$LOG"
