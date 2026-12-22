@@ -132,6 +132,14 @@ group_rss_kb() {
     echo $(( self_rss + child_rss ))
 }
 
+# Print "pid children args" for every process with 2+ direct children, from ONE ps
+# snapshot. A ps per process cost 0.2-0.6 core all day on a host with ~900 processes.
+multi_child_parents() {
+    ps -eo pid=,ppid=,args= | awk '
+        { pid[NR] = $1; n[$2]++; sub(/^ *[0-9]+ +[0-9]+ /, ""); args[NR] = $0 }
+        END { for (i = 1; i <= NR; i++) if (n[pid[i]] >= 2) print pid[i], n[pid[i]], args[i] }'
+}
+
 check_and_kill() {
     # Local relaxation: many ps/grep/[ tests legitimately return nonzero (no match,
     # numeric-zero, race on disappearing pid). They are control flow, not failure.
@@ -172,12 +180,8 @@ check_and_kill() {
     # Build candidate list: parents of children matching TEST_RUNNER_REGEX or generic node.
     # We only consider parents that themselves are non-protected.
     local mem_total_kb=$total_mem
-    ps -eo pid=,ppid=,args= | while read -r pid ppid args; do
-        # Only consider procs with at least one child (cheap filter via /proc).
-        local child_count
-        child_count=$(ps --ppid "$pid" -o pid= 2>/dev/null | wc -l)
-        [ "$child_count" -lt 2 ] && continue  # need ≥2 children to be worth aggregating
-
+    # Only parents with ≥2 children are worth aggregating.
+    multi_child_parents | while read -r pid child_count args; do
         # Skip protected parents
         if is_protected_proc "$args"; then
             continue

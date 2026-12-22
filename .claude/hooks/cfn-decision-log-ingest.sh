@@ -19,6 +19,9 @@ DB_PATH="${DB_DIR}/decisions.db"
 PROJECTS_DIR="${HOME}/.claude/projects"
 LOCK_FILE="${DB_DIR}/ingest.lock"
 LOG_FILE="${DB_DIR}/ingest.log"
+# sweep.stamp: start of the last finished sweep. sweep.full: start of the last one that read every file.
+SWEEP_EVERY_MIN=10
+FULL_EVERY_MIN=1440
 
 # Degrade silently: a missing skill or projects dir is not a session failure.
 [ -d "$PROJECTS_DIR" ] || exit 0
@@ -31,6 +34,7 @@ mkdir -p "$DB_DIR" 2>/dev/null || exit 0
 
 if [ ! -f "$DB_PATH" ]; then
     bash "$SKILL_DIR/init.sh" >/dev/null 2>&1 || exit 0
+    rm -f "$DB_DIR/sweep.stamp" "$DB_DIR/sweep.full"   # a new database needs every file
 fi
 
 sweep() {
@@ -39,18 +43,27 @@ sweep() {
     # the same files, so a second one is redundant, not deferred work.
     flock -n 9 || exit 0
 
-    local proj_dir project session_file
+    local proj_dir project session_file full=0
+    local stamp="$DB_DIR/sweep.stamp" last_full="$DB_DIR/sweep.full" next="$DB_DIR/sweep.next"
+    [ -z "$(find "$stamp" -mmin "-$SWEEP_EVERY_MIN" 2>/dev/null)" ] || exit 0
+    # Unchanged files are skipped by mtime. Once a day all are read, so a failed ingest is retried.
+    [ -n "$(find "$last_full" -mmin "-$FULL_EVERY_MIN" 2>/dev/null)" ] && [ -f "$stamp" ] || full=1
+    touch "$next"   # before the loop: a file written during the sweep counts as changed next time
     for proj_dir in "$PROJECTS_DIR"/*/; do
         [ -d "$proj_dir" ] || continue
         project=$(basename "$proj_dir" | sed 's/^-home-[^-]*-projects-//')
 
         for session_file in "$proj_dir"*.jsonl; do
             [ -f "$session_file" ] || continue
+            [ "$full" = 1 ] || [ "$session_file" -nt "$stamp" ] || continue
             # ingest.sh early-exits when its cursor is already at EOF, so a
             # current file costs one wc -l and no jq pass.
             bash "$SKILL_DIR/ingest.sh" "$session_file" "$project" || true
         done
     done
+
+    [ "$full" = 0 ] || cp -p "$next" "$last_full"
+    mv -f "$next" "$stamp"
 
     printf '[decision-log] sweep finished %s: %s messages indexed\n' \
         "$(date -Iseconds)" \
@@ -59,7 +72,7 @@ sweep() {
 
 # Detach with setsid so the sweep survives this hook process exiting. Log is
 # truncated per run: a health check, not an audit trail.
-export SKILL_DIR DB_PATH PROJECTS_DIR
+export SKILL_DIR DB_DIR DB_PATH PROJECTS_DIR SWEEP_EVERY_MIN FULL_EVERY_MIN
 setsid bash -c "$(declare -f sweep); sweep 9>'$LOCK_FILE'" \
     >"$LOG_FILE" 2>&1 </dev/null &
 

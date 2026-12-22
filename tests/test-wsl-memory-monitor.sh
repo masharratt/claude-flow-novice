@@ -49,5 +49,39 @@ expect_reason "control: node vitest at 12% killed" "test-runner-over-10%" 12.0 \
 expect_reason "control: generic proc at 20% killed" "generic-over-15%" 20.0 "someapp --x" "someapp --x "
 expect_reason "control: generic proc at 5% spared" "" 5.0 "someapp --x" "someapp --x "
 
+# Request (mdtwii tools desk, 2026-12-22): one ps per process to count children cost 0.2-0.6
+# core all day. Children are counted from one ps snapshot; the group kill still sees the same parents.
+PS_CALLS=$(mktemp) || exit 1
+trap 'rm -f "$LOG" "$PS_CALLS"' EXIT
+ps() {
+    echo "$*" >> "$PS_CALLS"
+    case "$*" in
+        "aux --sort=-%mem") echo "USER PID %CPU %MEM VSZ RSS TTY STAT START TIME COMMAND" ;;
+        "-eo pid=,ppid=,args=")
+            printf '%s\n' "    1     0 /sbin/init" " 9001     1 node  /r/run.js --a  b" " 9002  9001 node w1" \
+                " 9003  9001 node w2" " 9004     1 oneparent" " 9005  9004 onechild" " 9006  9001 node w3" ;;
+    esac
+}
+got=$(multi_child_parents)
+want=$(printf '%s\n' "1 2 /sbin/init" "9001 3 node  /r/run.js --a  b")
+if [ "$got" = "$want" ]; then ok "parents with 2+ children, true counts, args intact"; else bad "multi_child_parents: want='$want' got='$got'"; fi
+: > "$PS_CALLS"
+# 9001 is over the group limit in this fake; record it instead of killing anything.
+group_rss_kb() { echo "group $1" >> "$PS_CALLS"; echo 0; }
+( check_and_kill ) >/dev/null 2>&1
+n=$(grep -c -- '-' "$PS_CALLS" || true)
+if [ "$n" -eq 2 ]; then ok "one cycle runs ps twice, not once per process"; else bad "ps calls per cycle: want=2 got=$n"; fi
+if [ "$(grep -c '^group ' "$PS_CALLS" || true)" = 1 ] && grep -q '^group 9001$' "$PS_CALLS"; then
+    ok "group check runs for the one unprotected parent"
+else bad "group check: want only 9001, got: $(grep '^group ' "$PS_CALLS" | tr '\n' ' ')"; fi
+# Control: over the limit, the group is still selected (kill and sleep are stubbed).
+kill() { echo "kill $*" >> "$PS_CALLS"; }
+sleep() { :; }
+group_rss_kb() { echo 999999999; }
+: > "$PS_CALLS"
+( check_and_kill ) >/dev/null 2>&1
+if grep -q '^kill -15 9001$' "$PS_CALLS"; then ok "control: group over the limit is still killed"; else bad "control: group over the limit was not killed"; fi
+unset -f ps kill sleep
+
 echo "passed=$PASS failed=$FAIL"
 [ "$FAIL" -eq 0 ]
