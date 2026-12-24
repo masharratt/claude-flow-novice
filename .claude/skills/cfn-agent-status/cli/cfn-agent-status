@@ -4,7 +4,7 @@
 #   cfn-agent-status list [--owner X] [--state S[,S]] [--json]
 #   cfn-agent-status show SESSION
 #   cfn-agent-status wait SESSION --until S[,S] [--timeout SECS]   (default 600)
-#   cfn-agent-status check [--stuck-after MIN]     stuck-by-silence + dead-pane sweep (cron)
+#   cfn-agent-status check [--stuck-after MIN]     stuck, dead-pane and held-notice sweep (cron, 5 min)
 #
 # States: working | waiting | done | stuck | ended.
 # Files: ~/.cache/cfn-agent-status/<session>.json, events.jsonl (CFN_AGENT_STATUS_DIR overrides).
@@ -93,7 +93,7 @@ pane_alive() {
 }
 
 cmd_check() {
-  local limit="$AS_STUCK_AFTER_MIN" f now st since detail upd pane sock eng sess cwd
+  local limit="$AS_STUCK_AFTER_MIN" f now st since detail upd pane sock eng sess cwd held
   while [ $# -gt 0 ]; do
     case "$1" in
       --stuck-after) [ $# -ge 2 ] && [[ "$2" =~ ^[0-9]+$ ]] || usage; limit="$2"; shift 2 ;;
@@ -101,12 +101,13 @@ cmd_check() {
     esac
   done
   now=$(as_now)
+  printf '%s\n' "$now" > "$AS_DIR/.last-check" 2>/dev/null   # as_holds: the sweep runs on this host
   # shellcheck disable=SC2154,SC2034  # fields come from the eval below; AS_FALLBACK_OWNER is read by as_owner
   for f in "$AS_DIR"/*.json; do
     [ -f "$f" ] || continue
     eval "$(jq -r '@sh "sess=\(.session) since=\(.since_epoch // 0) detail=\(.detail // "") eng=\(.engine) st=\(.state) upd=\(.updated_epoch // 0) cwd=\(.cwd // "")
       sock=\(.tmux.socket // "") pane=\(.tmux.pane // "") owner=\(.owner // "") osrc=\(.owner_source // "")
-      task=\(.task_id // "")"' "$f" 2>/dev/null)" || continue
+      task=\(.task_id // "") held=\(.held_seq // "")"' "$f" 2>/dev/null)" || continue
     [ "$st" != ended ] || continue
     # Owner and task come from the record: check runs outside the lane's env.
     if [ "$osrc" = env ]; then export CFN_LANE_OWNER="$owner"; else unset CFN_LANE_OWNER; AS_FALLBACK_OWNER="$owner"; fi
@@ -118,6 +119,9 @@ cmd_check() {
     if [ "$st" = working ] && [ $((now - upd)) -ge $((limit * 60)) ]; then
       as_transition "$eng" "$sess" stuck "no hook event for $(( (now - upd) / 60 )) min" "$cwd"
       echo "$sess: stuck (quiet $(( (now - upd) / 60 )) min)"
+    fi
+    if [ -n "$held" ] && as_release_held "$f" "$sess" "$now"; then
+      echo "$sess: $st, held notice mailed"; continue   # the 30 min nudge waits for the next sweep
     fi
     if { [ "$st" = done ] || [ "$st" = waiting ]; } && [ "$since" -gt 0 ] && [ $((now - since)) -ge $((AS_NUDGE_AFTER_MIN * 60)) ]; then
       as_nudge "$f" "$sess" "$st" "$since" "$owner" "$detail" "$now"

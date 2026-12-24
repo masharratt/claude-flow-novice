@@ -276,6 +276,63 @@ CFN_AGENT_STATUS_NOW=$((NOW + 4000)) bash "$CLI" check >/dev/null 2>&1
 check_eq "second sweep does not nudge the done lane again" "$(nudges lane-n1 'close it')" "1"
 check_eq "second sweep does not nudge the waiting lane again" "$(nudges lane-n2 'answer it')" "1"
 
+# Request (mdtwii tools desk, 2026-12-22): about half of the "turn ended, no question" and "handoff
+# file written" mails came from lanes that were working again within 10 minutes. Those two are held
+# and mailed by the sweep only when the lane is still idle; everything else stays immediate.
+echo "== hold: soft notices wait 10 minutes and are dropped when the lane resumes"
+rm -f "$SD/.last-check"
+soft() { run_hook "$H_CLAUDE" '{"hook_event_name":"Stop","session_id":"h","cwd":"/tmp","last_assistant_message":"Edited three files."}' MAILBOX_SESSION="$1" CFN_LANE_OWNER=michael/s/boss; }
+busy() { run_hook "$H_CLAUDE" '{"hook_event_name":"UserPromptSubmit","session_id":"h","cwd":"/tmp","prompt":"go"}' MAILBOX_SESSION="$1" CFN_LANE_OWNER=michael/s/boss; }
+said() { run_hook "$H_CLAUDE" "{\"hook_event_name\":\"Stop\",\"session_id\":\"h\",\"cwd\":\"/tmp\",\"last_assistant_message\":\"$2\"}" MAILBOX_SESSION="$1" CFN_LANE_OWNER=michael/s/boss; }
+sweep() { CFN_AGENT_STATUS_NOW="$NOW" bash "$CLI" check >/dev/null 2>&1; }
+sent() { grep -c "session=$1 " "$MAIL_LOG" 2>/dev/null || true; }
+NOW=$((NOW + 5000)); busy lane-h0; soft lane-h0
+check_eq "no sweep has run on this host: mailed at once, never lost" "$(sent lane-h0)" "1"
+sweep
+busy lane-h1; soft lane-h1
+check_eq "no-question notice is held" "$(sent lane-h1)" "0"
+check_has "hold logged in events" "$(grep '"lane-h1"' "$SD/events.jsonl" | tail -n 1)" '"mail":"held"'
+NOW=$((NOW + 540)); sweep
+check_eq "still held after 9 min" "$(sent lane-h1)" "0"
+NOW=$((NOW + 60)); sweep
+check_eq "mailed after 10 min idle" "$(sent lane-h1)" "1"
+check_has "held mail has the usual body" "$(grep 'session=lane-h1 ' "$MAIL_LOG")" "detail: turn ended, no question"
+check_has "held mail keeps kind ask" "$(grep 'session=lane-h1 ' "$MAIL_LOG")" "[--kind] [ask]"
+check_has "release logged in events" "$(grep '"lane-h1"' "$SD/events.jsonl" | tail -n 1)" '"mail":"sent-after-hold"'
+NOW=$((NOW + 300)); sweep
+check_eq "mailed once" "$(sent lane-h1)" "1"
+busy lane-h2; soft lane-h2; NOW=$((NOW + 60)); busy lane-h2; NOW=$((NOW + 900)); sweep
+check_eq "lane resumed: held notice is dropped" "$(sent lane-h2)" "0"
+soft lane-h2; NOW=$((NOW + 590)); sweep
+check_eq "a new idle period starts its own 10 min" "$(sent lane-h2)" "0"
+NOW=$((NOW + 10)); sweep
+check_eq "and is mailed when it stays idle" "$(sent lane-h2)" "1"
+busy lane-h3
+run_hook "$H_CLAUDE" '{"hook_event_name":"PreToolUse","session_id":"h","cwd":"/tmp","tool_name":"Write","tool_input":{"file_path":"/r/X-HANDOFF.md","content":"x"}}' MAILBOX_SESSION=lane-h3 CFN_LANE_OWNER=michael/s/boss
+said lane-h3 "Wrote it up."
+check_eq "handoff notice is held" "$(field lane-h3 .state)/$(sent lane-h3)" "done/0"
+NOW=$((NOW + 600)); sweep
+check_has "handoff mailed after 10 min as fyi" "$(grep 'session=lane-h3 ' "$MAIL_LOG")" "[--kind] [fyi]"
+busy lane-h4; said lane-h4 "Which port should I use?"
+check_eq "a question is mailed at once" "$(sent lane-h4)" "1"
+busy lane-h5; said lane-h5 "READY"
+check_eq "READY is mailed at once" "$(sent lane-h5)" "1"
+busy lane-h6; soft lane-h6; NOW=$((NOW + 5)); said lane-h6 "Which port should I use?"
+check_eq "a question after a held notice is mailed at once" "$(sent lane-h6)" "1"
+NOW=$((NOW + 600)); sweep
+check_eq "and the held notice is gone" "$(grep 'session=lane-h6 ' "$MAIL_LOG" | grep -c 'no question' || true)" "0"
+busy lane-h7; soft lane-h7; NOW=$((NOW + 2400)); sweep
+check_eq "late sweep: one mail, not notice plus nudge" "$(sent lane-h7)" "1"
+busy lane-h8; soft lane-h8
+CFN_AGENT_STATUS_NOW=$((NOW + 900)) bash -c '. "$1/lib/status.sh"; as_init; f=$(as_file lane-h8); jq ".state=\"working\"" "$f" > "$f.x"; mv "$f.x" "$f"; as_release_held "$f" lane-h8 "$CFN_AGENT_STATUS_NOW"' _ "$SKILL"
+check_eq "stale snapshot (lane is working now): nothing released" "$(sent lane-h8)" "0"
+NOW=$((NOW + 1000)); busy lane-h9; soft lane-h9
+check_eq "sweep stopped for 15+ min: mailed at once" "$(sent lane-h9)" "1"
+printf 'HOLD_MIN=0\n' > "$TEST_TMP/hold0.env"; sweep; busy lane-h10
+CFN_AGENT_STATUS_POLICY="$TEST_TMP/hold0.env" soft lane-h10
+check_eq "HOLD_MIN=0 turns the hold off" "$(sent lane-h10)" "1"
+rm -f "$SD/.last-check"
+
 echo "== nudge: legacy records, carry-forward, stale state"
 NOW=$((NOW + 5000))
 run_hook "$H_CLAUDE" '{"hook_event_name":"UserPromptSubmit","session_id":"n3","cwd":"/tmp"}' MAILBOX_SESSION=lane-n3 CFN_LANE_OWNER=boss

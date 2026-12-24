@@ -21,7 +21,7 @@ gets the mail; the project master is only the fallback. Spec: user ruling 2026-1
 ## Files
 
 - `~/.cache/cfn-agent-status/<session>.json`: v, session, engine, owner, owner_source (env|fallback), state, detail (300 chars), since, updated, host, cwd, tmux {socket, pane} or null, task_id or null, seq; plus bookkeeping (epochs, dedupe keys, turn_handoff). Written tmp+rename under a per-session mkdir lock.
-- `events.jsonl`: one line per change (from, state, detail, owner, seq, mail = sent|dup|suppressed-flap|no-address|none). One rotated generation, `events.jsonl.1`, at 5 MB or 7 days.
+- `events.jsonl`: one line per change (from, state, detail, owner, seq, mail = sent|held|sent-after-hold|dup|suppressed-flap|self|no-address|none). One rotated generation, `events.jsonl.1`, at 5 MB or 7 days.
 
 Session name: MAILBOX_SESSION, else CFN_AGENT_SESSION, else `<engine>-<first 8 of the session id>`.
 
@@ -31,6 +31,7 @@ Session name: MAILBOX_SESSION, else CFN_AGENT_SESSION, else `<engine>-<first 8 o
 - No owner: hooks run only when `CFN_ROLE=worker`; owner falls back to FALLBACK_OWNER or `<project>-master` (owner_source fallback). Neither set: the hook is a no-op, so registering it globally is safe.
 - Mail on a change to waiting/stuck (kind ask) or done/ended (kind fyi), sent as the lane (MAILBOX_SESSION) through `$HOME/.claude/skills/cfn-mailbox/mailbox.sh`. Body: session, engine, state, detail, cwd, task, and one answer command (tmux send-keys for a local pane, else a mailbox send). Back to working mails nothing.
 - Dedupe: one (session, state, detail) pair never mails twice. Flap guard: at most one mail per FLAP_SECS (60) per session; the skipped one is logged as suppressed-flap.
+- Hold: "turn ended, no question" and "handoff file written" are not mailed at once, because about half of those lanes resume by themselves. The `check` sweep (cron, every 5 min) mails them when the lane is still idle after HOLD_MIN (10; policy file, 0 = off); any change of state or detail drops them. Questions, permission prompts, stuck, ended and READY/DONE/PASS/FAIL stay immediate. On a host where `check` has not run for 15 min nothing is held.
 - `CFN_TASK_ID` set: `cfn-tasks evidence <id> agent_state=<state>` on every state change (best effort).
 - Mail and evidence run in the background; the hook itself writes one file and one line. On UserPromptSubmit, PreToolUse and PostToolUse(Failure) the Claude hook gates inline, then re-runs itself detached (`CFN_AS_DETACHED=1`, `AS_EVENT_EPOCH`) and returns at once, so a slow write never delays a tool call; `as_transition` drops a late detached "working" write that a newer Stop record supersedes. `CFN_AGENT_STATUS_SYNC=1` keeps it inline.
 

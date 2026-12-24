@@ -1,0 +1,8 @@
+[Unit]
+Description=Mail when the SSD behind D: reports new damage (read-only)
+
+[Service]
+Type=oneshot
+ExecStart=%h/.claude/cfn-scripts/drive-health/drive-health.sh
+TimeoutStartSec=240
+Nice=10

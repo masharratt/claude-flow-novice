@@ -15,6 +15,9 @@
 AS_STATES="working waiting done stuck ended"
 AS_DETAIL_MAX=300
 AS_MAILED_KEEP=50         # dedupe keys remembered per session
+AS_SWEEP_FRESH_SECS=900   # notices are held only while the check sweep ran this recently
+AS_D_HANDOFF="handoff file written"
+AS_D_NO_QUESTION="turn ended, no question"
 
 # --- policy ------------------------------------------------------------------
 # Defaults, then KEY=VALUE lines from the policy file (parsed, never sourced).
@@ -26,6 +29,7 @@ as_policy_load() {
   AS_STUCK_AFTER_MIN=30
   AS_NUDGE_AFTER_MIN=30
   AS_FLAP_SECS=60
+  AS_HOLD_MIN=10            # soft notices wait this long for the lane to resume; 0 = mail at once
   AS_FALLBACK_OWNER=""
   AS_EVENTS_MAX_BYTES=5242880
   AS_EVENTS_MAX_DAYS=7
@@ -41,6 +45,7 @@ as_policy_load() {
         NUDGE_AFTER_MIN) [[ "$v" =~ ^[0-9]+$ ]] && AS_NUDGE_AFTER_MIN="$v" ;;
         STUCK_AFTER_MIN) [[ "$v" =~ ^[0-9]+$ ]] && AS_STUCK_AFTER_MIN="$v" ;;
         FLAP_SECS) [[ "$v" =~ ^[0-9]+$ ]] && AS_FLAP_SECS="$v" ;;
+        HOLD_MIN) [[ "$v" =~ ^[0-9]+$ ]] && AS_HOLD_MIN="$v" ;;
         FALLBACK_OWNER) AS_FALLBACK_OWNER="$v" ;;
         EVENTS_MAX_BYTES) [[ "$v" =~ ^[0-9]+$ ]] && AS_EVENTS_MAX_BYTES="$v" ;;
         EVENTS_MAX_DAYS) [[ "$v" =~ ^[0-9]+$ ]] && AS_EVENTS_MAX_DAYS="$v" ;;
@@ -136,10 +141,10 @@ as_classify() {
   fi
   line=$(printf '%s\n' "$msg" | grep -E -- "$AS_DONE_RE" | tail -n 1)
   if [ -n "$line" ]; then AS_C_STATE='done'; AS_C_DETAIL="$line"; return 0; fi
-  if [ "$handoff" = 1 ]; then AS_C_STATE='done'; AS_C_DETAIL="handoff file written"; return 0; fi
+  if [ "$handoff" = 1 ]; then AS_C_STATE='done'; AS_C_DETAIL="$AS_D_HANDOFF"; return 0; fi
   q=$(printf '%s\n' "$msg" | sed '/^[[:space:]]*$/d' | tail -n 3 | grep -E '\?[[:space:]*_)"]*$' | tail -n 1)
   if [ -n "$q" ]; then AS_C_STATE=waiting; AS_C_DETAIL="$q"; return 0; fi
-  AS_C_STATE=waiting; AS_C_DETAIL="turn ended, no question"
+  AS_C_STATE=waiting; AS_C_DETAIL="$AS_D_NO_QUESTION"
 }
 
 # --- status file ----------------------------------------------------------------
@@ -201,12 +206,37 @@ as_send_mail() { # SESSION ADDR KIND BODY
   MAILBOX_SESSION="$1" bash "$mb" send "$2" --kind "$3" "$4"
 }
 
+as_mail_kind() { case "$1" in waiting|stuck) printf ask ;; *) printf fyi ;; esac; }
+as_mail_body() { # SESSION ENGINE STATE DETAIL CWD TASK SOCKET PANE
+  printf 'agent %s is %s\nsession: %s\nengine: %s\nstate: %s\ndetail: %s\ncwd: %s\ntask: %s\nanswer: %s' \
+    "$1" "$3" "$1" "$2" "$3" "$4" "$5" "${6:-none}" "$(as_answer_cmd "$1" "$7" "$8")"
+}
+
+# as_holds DETAIL NOW: this notice says only that a turn ended, and about half of those lanes work
+# on by themselves within minutes, so it waits for the sweep (as_release_held). Only while the sweep
+# is really running on this host: without it a held notice would never be sent.
+as_holds() {
+  local last=""
+  case "$1" in "$AS_D_HANDOFF"|"$AS_D_NO_QUESTION") ;; *) return 1 ;; esac
+  [ "$AS_HOLD_MIN" -gt 0 ] || return 1
+  { read -r last < "$AS_DIR/.last-check"; } 2>/dev/null
+  [[ "$last" =~ ^[0-9]+$ ]] && [ $(($2 - last)) -lt "$AS_SWEEP_FRESH_SECS" ]
+}
+
+as_event() { # NOW SESSION ENGINE FROM STATE DETAIL OWNER MAIL SEQ
+  as_rotate_events
+  jq -nc --argjson now "$1" --arg session "$2" --arg engine "$3" --arg from "$4" \
+    --arg state "$5" --arg detail "$6" --arg owner "$7" --arg mail "$8" --argjson seq "$9" \
+    '{ts:($now|todate), epoch:$now, session:$session, engine:$engine, from:$from, state:$state,
+      detail:$detail, owner:$owner, seq:$seq, mail:$mail}' >> "$AS_DIR/events.jsonl" 2>/dev/null
+}
+
 # as_transition ENGINE SESSION STATE DETAIL CWD [SESSION_ID]
 # Flags (globals, reset after): AS_SET_HANDOFF=1 marks a handoff file written this
 # turn; AS_CLEAR_HANDOFF=1 starts a new turn.
 as_transition() {
   local engine="$1" session="$2" state="$3" detail cwd="${5:-$PWD}"
-  local nseq=-1 f now old="" old_state="" old_detail="" seq=0 since last_mail=0 mailed='[]' handoff=false
+  local nseq=-1 held=null f now old="" old_state="" old_detail="" seq=0 since last_mail=0 mailed='[]' handoff=false
   local old_upd changed=0 mail="none" key addr kind body tsock="" tpane="" task="${CFN_TASK_ID:-}"
   detail=$(as_detail "$4")
   case " $AS_STATES " in *" $state "*) ;; *) return 0 ;; esac
@@ -234,6 +264,7 @@ as_transition() {
     last_mail=$(jq -r '.last_mail_epoch // 0' <<<"$old" 2>/dev/null)
     mailed=$(jq -c '.mailed // []' <<<"$old" 2>/dev/null)
     handoff=$(jq -r '.turn_handoff // false' <<<"$old" 2>/dev/null)
+    held=$(jq -r '.held_seq // "null"' <<<"$old" 2>/dev/null)
     # A record from a pane that respawned under the same name keeps its owner
     # and tmux only when this process has none to give.
     [ -n "$tpane" ] || { tsock=$(jq -r '.tmux.socket // ""' <<<"$old"); tpane=$(jq -r '.tmux.pane // ""' <<<"$old"); }
@@ -246,6 +277,7 @@ as_transition() {
   case "$state" in done|stuck|ended) handoff=false ;; esac
   if [ "$state" != "$old_state" ] || [ "$detail" != "$old_detail" ]; then changed=1; fi
   if [ "$state" != "$old_state" ]; then seq=$((seq + 1)); since="$now"; nseq=-1; fi
+  [ "$changed" = 0 ] && [[ "$held" =~ ^[0-9]+$ ]] || held=null   # any change drops a held notice
   [[ "$nseq" =~ ^-?[0-9]+$ ]] || nseq=null
   [[ "${since:-}" =~ ^[0-9]+$ ]] && [ "$since" -gt 0 ] || since="$now"
 
@@ -257,14 +289,13 @@ as_transition() {
         if jq -e --arg k "$key" 'index($k) != null' <<<"$mailed" >/dev/null 2>&1; then mail=dup
         elif [ -z "$addr" ]; then mail=no-address
         elif as_self_addr "$addr" "$session"; then mail=self
+        elif as_holds "$detail" "$now"; then mail=held; held="$seq"
         elif [ $((now - last_mail)) -lt "$AS_FLAP_SECS" ]; then mail=suppressed-flap
         else
           mail=sent; last_mail="$now"
           mailed=$(jq -c --arg k "$key" --argjson n "$AS_MAILED_KEEP" '(. + [$k]) | .[-$n:]' <<<"$mailed")
-          case "$state" in waiting|stuck) kind=ask ;; *) kind=fyi ;; esac
-          body=$(printf 'agent %s is %s\nsession: %s\nengine: %s\nstate: %s\ndetail: %s\ncwd: %s\ntask: %s\nanswer: %s' \
-            "$session" "$state" "$session" "$engine" "$state" "$detail" "$cwd" "${task:-none}" \
-            "$(as_answer_cmd "$session" "$tsock" "$tpane")")
+          kind=$(as_mail_kind "$state")
+          body=$(as_mail_body "$session" "$engine" "$state" "$detail" "$cwd" "$task" "$tsock" "$tpane")
         fi ;;
     esac
   fi
@@ -274,12 +305,12 @@ as_transition() {
       --arg osrc "$AS_OWNER_SOURCE" --arg state "$state" --arg detail "$detail" \
       --argjson since "$since" --argjson now "$now" --arg host "$(as_host)" --arg cwd "$cwd" \
       --arg tsock "$tsock" --arg tpane "$tpane" --arg task "$task" --argjson seq "$seq" \
-      --argjson lm "$last_mail" --argjson mailed "${mailed:-[]}" --argjson ho "$handoff" --argjson nseq "$nseq" \
+      --argjson lm "$last_mail" --argjson mailed "${mailed:-[]}" --argjson ho "$handoff" --argjson nseq "$nseq" --argjson held "$held" \
       '{v:$v, session:$session, engine:$engine, owner:$owner, owner_source:$osrc, state:$state,
         detail:$detail, since:($since|todate), updated:($now|todate), host:$host, cwd:$cwd,
         tmux:(if $tpane == "" then null else {socket:$tsock, pane:$tpane} end),
         task_id:(if $task == "" then null else $task end), seq:$seq,
-        since_epoch:$since, updated_epoch:$now, last_mail_epoch:$lm, mailed:$mailed, turn_handoff:$ho, nudged_seq:$nseq}' \
+        since_epoch:$since, updated_epoch:$now, last_mail_epoch:$lm, mailed:$mailed, turn_handoff:$ho, nudged_seq:$nseq, held_seq:$held}' \
       > "$tmp" 2>/dev/null; then
     mv -f "$tmp" "$f"
   else
@@ -287,11 +318,7 @@ as_transition() {
   fi
 
   if [ "$changed" = 1 ]; then
-    as_rotate_events
-    jq -nc --argjson now "$now" --arg session "$session" --arg engine "$engine" --arg from "$old_state" \
-      --arg state "$state" --arg detail "$detail" --arg owner "$AS_OWNER" --arg mail "$mail" --argjson seq "$seq" \
-      '{ts:($now|todate), epoch:$now, session:$session, engine:$engine, from:$from, state:$state,
-        detail:$detail, owner:$owner, seq:$seq, mail:$mail}' >> "$AS_DIR/events.jsonl" 2>/dev/null
+    as_event "$now" "$session" "$engine" "$old_state" "$state" "$detail" "$AS_OWNER" "$mail" "$seq"
   fi
   as_unlock
   AS_SET_HANDOFF=0 AS_CLEAR_HANDOFF=0
@@ -301,6 +328,34 @@ as_transition() {
     local tb; tb=$(as_tasks_bin)
     [ -f "$tb" ] && as_bg bash "$tb" evidence "$task" "agent_state=$state"
   fi
+  return 0
+}
+
+# as_release_held FILE SESSION NOW: mail a held notice (as_holds) once the lane has been idle for
+# HOLD_MIN. Returns 0 when it mailed. The record is re-read under the per-session lock: a hook may
+# have moved the lane on since the sweep read it.
+as_release_held() {
+  local f="$1" s="$2" now="$3" cur st detail eng cwd task sock pane owner seq key tmp addr send=0
+  as_lock "$s"
+  cur=$(cat "$f" 2>/dev/null)
+  if jq -e --argjson n "$now" --argjson h $((AS_HOLD_MIN * 60)) \
+      '.held_seq != null and .held_seq == .seq and (.state == "waiting" or .state == "done") and ($n - .since_epoch) >= $h' \
+      <<<"$cur" >/dev/null 2>&1; then
+    eval "$(jq -r '@sh "st=\(.state) detail=\(.detail // "") eng=\(.engine) cwd=\(.cwd // "") task=\(.task_id // "")
+      sock=\(.tmux.socket // "") pane=\(.tmux.pane // "") owner=\(.owner // "") seq=\(.seq)"' <<<"$cur")"
+    addr=$(as_mail_addr "$owner")
+    key=$(printf '%s|%s|%s' "$s" "$st" "$detail" | cksum | cut -d' ' -f1)
+    tmp="$f.tmp.$$"
+    if jq --arg k "$key" --argjson now "$now" --argjson n "$AS_MAILED_KEEP" \
+        '.held_seq = null | .last_mail_epoch = $now | .mailed = (((.mailed // []) + [$k]) | .[-$n:])' <<<"$cur" > "$tmp" 2>/dev/null \
+        && mv -f "$tmp" "$f"; then
+      [ -n "$addr" ] && send=1
+      as_event "$now" "$s" "$eng" "$st" "$st" "$detail" "$owner" sent-after-hold "$seq"
+    else rm -f "$tmp"; fi
+  fi
+  as_unlock
+  [ "$send" = 1 ] || return 1
+  as_bg as_send_mail "$s" "$addr" "$(as_mail_kind "$st")" "$(as_mail_body "$s" "$eng" "$st" "$detail" "$cwd" "$task" "$sock" "$pane")"
   return 0
 }
 
