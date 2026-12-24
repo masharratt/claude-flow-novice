@@ -2,7 +2,7 @@
 # Tests for .claude/cfn-scripts/drive-health/drive-health.sh with a fake drive and a fake mailbox.
 set -uo pipefail
 S="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)/.claude/cfn-scripts/drive-health/drive-health.sh"
-W=$(mktemp -d); trap 'rm -rf "$W"' EXIT
+W=$(mktemp -d) || exit 1; trap 'rm -rf "$W"' EXIT
 export DRIVE_HEALTH_STATE="$W/state" MAILBOX="$W/mail" SMART_CMD="$W/smart" WARN_TO="fix/s/one fix/s/two"
 printf '#!/usr/bin/env bash\n[ -e "%s/mail-down" ] && exit 1\necho "$*" >>"%s/sent"\n' "$W" "$W" >"$W/mail"
 printf '#!/usr/bin/env bash\ncat "%s/reading"\n' "$W" >"$W/smart"; chmod +x "$W/mail" "$W/smart"
