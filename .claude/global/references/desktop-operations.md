@@ -11,6 +11,7 @@ Load when: desktop temperature, sensor, memory/swap, session-PID or TCP diagnosi
 - After a crash, inspect for empty git objects and preserve suspect files for coordinated recovery from a verified remote; never reset/clean the working tree.
 
 ## Memory and session diagnosis
+- `memleak [N]` lists WSL processes by memory and swap; `memleak-kill [PCT] [-y]` asks before stopping each one at PCT percent or more (default 10). Source: `.claude/cfn-scripts/memleak.sh`, links via `memleak.sh install`.
 - Full swap can be cold pages. Check /proc/pressure/memory and each process's VmSwap before attributing current pressure.
 - Check idle development servers and exceptional trial jobs before blaming the shared pipeline. Ask the owner before stopping another project's process.
 - A session PID can be reused after reboot. Compare the session's procStart with /proc/<pid>/stat start time before acting; preserve mismatched records aside instead of killing the new process.
