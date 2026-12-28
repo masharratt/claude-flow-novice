@@ -362,6 +362,36 @@ case "$OUT" in *"engine_flag=1"*) ok "engine CLAUDE_CODE_ set-var survives the c
 tmux -L "$SOCK-e" kill-server 2>/dev/null || true
 rm -rf "$TD"
 
+# 20b. BUG token in every lane (2026-12-27): spawn exported FLEET_ZAI_TOKEN for
+# every engine, the new tmux server kept it, and a Claude lane that listed its
+# env wrote the z.ai key into its log. Only a glm engine gets the key, as
+# ANTHROPIC_AUTH_TOKEN; no lane and no tmux server holds the source names.
+TD=$(mktemp -d)
+cat > "$TD/tokcheck" <<'FAKE'
+#!/usr/bin/env bash
+n=$(env | grep -cE '^(FLEET_ZAI_TOKEN|TMUX_AGENTS_ZAI_TOKEN|ZAI_TOKEN)=')
+printf 'AGENTS-TEST-BANNER sources=%s auth=%s\n' "$n" "${ANTHROPIC_AUTH_TOKEN:+set}"
+exec cat
+FAKE
+chmod +x "$TD/tokcheck"
+for eng in claude-sub glm; do
+  TV=zai-sentinel-tok-abcdefghijklmnop
+  OUT=$(FLEET_ZAI_TOKEN="$TV" TMUX_AGENTS_ZAI_TOKEN="$TV" ZAI_TOKEN="$TV" "$EXE" spawn "tk-$eng" --socket "$SOCK-tk-$eng" \
+    --engine "$eng" --no-sandbox --bin "$TD/tokcheck" --banner-regex 'AGENTS-TEST-BANNER' --cwd "$TD" 2>&1) || true
+  want="sources=0 auth="; [ "$eng" != glm ] || want="sources=0 auth=set"
+  case "$OUT" in *"$want"*) ok "token-in-every-lane bug: $eng lane: $want" ;; *) bad "token-in-every-lane bug: $eng lane, want $want: ${OUT:0:400}" ;; esac
+  GENV=$(tmux -L "$SOCK-tk-$eng" show-environment -g 2>&1) || true
+  case "$GENV" in *ZAI_TOKEN=*) bad "token-in-every-lane bug: $eng tmux server holds the key" ;; *PATH=*) ok "token-in-every-lane bug: $eng tmux server has no key" ;; *) bad "no tmux server env for $eng, check examined nothing: ${GENV:0:200}" ;; esac
+  tmux -L "$SOCK-tk-$eng" kill-server 2>/dev/null || true
+done
+# an already running server that holds the key (started before the fix)
+FLEET_ZAI_TOKEN=zai-sentinel-tok-abcdefghijklmnop tmux -L "$SOCK-tk-old" new-session -d -s keep -c "$TD"
+OUT=$(env -u FLEET_ZAI_TOKEN "$EXE" spawn tk-old --socket "$SOCK-tk-old" --engine claude-sub --no-sandbox --bin "$TD/tokcheck" \
+  --banner-regex 'AGENTS-TEST-BANNER' --cwd "$TD" 2>&1) || true
+case "$OUT" in *"sources=0"*) ok "token-in-every-lane bug: lane on an old server is clean" ;; *) bad "token-in-every-lane bug: lane on an old server: ${OUT:0:400}" ;; esac
+tmux -L "$SOCK-tk-old" kill-server 2>/dev/null || true
+rm -rf "$TD"
+
 # 21. BUG --bin doubled program (2026-11-15): `spawn --engine glm --bin claude`
 # exec'd `claude claude --model ...`, because glm's args start with the program
 # the zai-fence.sh wrapper runs. Rule: for a fenced engine --bin replaces only

@@ -14,6 +14,12 @@
 # $SOURCE_VAR (secret) values never print; the pane prompts for them
 # silently instead.
 
+# Source names of the z.ai key. An engine that needs the key gets it under its
+# own name (ANTHROPIC_AUTH_TOKEN) in ENV_LINES; the source names must reach no
+# lane and no tmux server (BUG 2026-12-27: every lane had FLEET_ZAI_TOKEN, and
+# lanes that listed their env wrote it into their logs).
+CFN_SPAWN_SECRET_SOURCES="FLEET_ZAI_TOKEN TMUX_AGENTS_ZAI_TOKEN ZAI_TOKEN"
+
 # cfn_spawn_launch_write ENV_LINES PANE_CMD -> sets CFN_SPAWN_ENV_DIR and
 # CFN_SPAWN_LAUNCH_LINE (`. '<dir>/launch'`, the only text typed into the
 # pane). The 0600 script clears the launching Claude session's env
@@ -32,6 +38,10 @@
 cfn_spawn_launch_write() {
   local lines="$1" pane_cmd="$2" dir line name val
   CFN_SPAWN_ENV_DIR="" CFN_SPAWN_LAUNCH_LINE=""
+  # The next tmux new-session may start a server, which keeps this shell's
+  # exported env: un-export the key, the value stays usable in this shell.
+  # shellcheck disable=SC2086,SC2163
+  export -n $CFN_SPAWN_SECRET_SOURCES
   dir=$(umask 077 && mktemp -d "${TMPDIR:-/tmp}/cfn-spawn-launch.XXXXXX") || return 1
   case "$dir" in *"'"*) rm -rf "$dir"; echo "spawn-env: temp path has a quote: $dir" >&2; return 1 ;; esac
   if ! (
@@ -41,7 +51,7 @@ cfn_spawn_launch_write() {
     # (transcripts off, its messaging socket and token, its session id).
     # Engine set-vars below are exported after this, so they survive.
     printf '%s\n' 'for _cfn_v in $(env | sed -n "s/^\(CLAUDE_CODE_[A-Za-z0-9_]*\)=.*/\1/p"); do unset "$_cfn_v"; done' \
-      'unset _cfn_v CLAUDECODE CLAUDE_PID CLAUDE_TMPDIR CLAUDE_EFFORT' > "$dir/launch"
+      "unset _cfn_v CLAUDECODE CLAUDE_PID CLAUDE_TMPDIR CLAUDE_EFFORT $CFN_SPAWN_SECRET_SOURCES" > "$dir/launch"
     while IFS= read -r line || [ -n "$line" ]; do
       [ -n "$line" ] || continue
       name="${line%%=*}"
