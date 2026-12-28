@@ -34,9 +34,11 @@ parse_memory_to_kb() {
 
 # Check systemd availability
 use_systemd() {
-    # Check if systemd-run exists and user session is available
+    # Try a real scope. `systemctl --user is-system-running` also fails when
+    # any one unrelated user unit has failed ("degraded"); the ulimit -v
+    # fallback then starves node of address space and jest aborts (2026-12-27).
     command -v systemd-run >/dev/null 2>&1 && \
-    systemctl --user is-system-running >/dev/null 2>&1
+    systemd-run --user --scope --quiet true >/dev/null 2>&1
 }
 
 # Check if running in WSL (systemd support varies)

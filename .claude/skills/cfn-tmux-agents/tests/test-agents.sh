@@ -366,7 +366,7 @@ rm -rf "$TD"
 # every engine, the new tmux server kept it, and a Claude lane that listed its
 # env wrote the z.ai key into its log. Only a glm engine gets the key, as
 # ANTHROPIC_AUTH_TOKEN; no lane and no tmux server holds the source names.
-TD=$(mktemp -d)
+TD=$(mktemp -d) || exit 1
 cat > "$TD/tokcheck" <<'FAKE'
 #!/usr/bin/env bash
 n=$(env | grep -cE '^(FLEET_ZAI_TOKEN|TMUX_AGENTS_ZAI_TOKEN|ZAI_TOKEN)=')
@@ -390,7 +390,7 @@ OUT=$(env -u FLEET_ZAI_TOKEN "$EXE" spawn tk-old --socket "$SOCK-tk-old" --engin
   --banner-regex 'AGENTS-TEST-BANNER' --cwd "$TD" 2>&1) || true
 case "$OUT" in *"sources=0"*) ok "token-in-every-lane bug: lane on an old server is clean" ;; *) bad "token-in-every-lane bug: lane on an old server: ${OUT:0:400}" ;; esac
 tmux -L "$SOCK-tk-old" kill-server 2>/dev/null || true
-rm -rf "$TD"
+cfn_safe_rm_tmp "$TD"
 
 # 21. BUG --bin doubled program (2026-11-15): `spawn --engine glm --bin claude`
 # exec'd `claude claude --model ...`, because glm's args start with the program
