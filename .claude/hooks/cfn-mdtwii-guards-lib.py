@@ -19,6 +19,7 @@ import sys
 HOME = os.path.expanduser("~")
 MAIN = os.environ.get("MDTWII_MAIN", os.path.join(HOME, "projects/MDTWII")).rstrip("/")
 DESK_WT = os.environ.get("MDTWII_DESK_WT", os.path.join(HOME, "mdtwii-desk-wt")).rstrip("/")
+LANE_WT = os.environ.get("MDTWII_LANE_WT", "/mnt/wsl/churn/mdtwii-desk-wt").rstrip("/")   # where builder lanes' worktrees are
 CACHE = os.environ.get("MDTWII_CACHE", os.path.join(HOME, ".cache/mdtwii-master")).rstrip("/")
 PROC = os.environ.get("MDTWII_PROC_ROOT", "/proc")
 SHARED_TARGETS = [p for p in os.environ.get(
@@ -96,6 +97,11 @@ class Seg:
                 k, v = t.split("=", 1)
                 self.assigns[k] = v
                 w.pop(0)
+            elif os.path.basename(t) in ("nice", "ionice"):
+                w.pop(0)
+                while w and w[0].startswith("-"):
+                    if w.pop(0) in ("-n", "-c", "--adjustment", "--class", "--classdata") and w:
+                        w.pop(0)
             elif os.path.basename(t) in WRAPPERS:
                 w.pop(0)
             elif os.path.basename(t) == "env":
@@ -134,8 +140,10 @@ def build_segments(cmd, cwd, depth=0):
             cur = resolve(s.args[-1], cur)
             continue
         segs.append(s)
-        if s.base in SHELLS and depth < 3 and "-c" in s.args:
-            i = s.args.index("-c")
+        i = 0
+        while i < len(s.args) and s.args[i] != "-c" and s.args[i][:1] in ("-", "+"):   # "-o pipefail" and "--rcfile f" take a value
+            i += 2 if re.match(r"^[-+][A-Za-z]*[oO]$", s.args[i]) or s.args[i] in ("--rcfile", "--init-file") else 1
+        if s.base in SHELLS and depth < 3 and s.args[i:i + 1] == ["-c"]:   # "bash script.sh ... -c x" runs the script
             if i + 1 < len(s.args):
                 segs.extend(build_segments(s.args[i + 1], cur, depth + 1))
     return segs
@@ -747,11 +755,41 @@ def h15_runner(s):
     return False
 
 
+H15_LANE_MSG = ("BLOCKED [H15 a lane's cargo goes through the scheduler]: %s. Commit, then run "
+                "tools/m2 test lane-broker submit <job> --package <crate> [--test <target>] [--action test|clippy], "
+                "or, when it must be this desktop, bash tools/dev/desktop-lane-test.sh <job> <sha> -- <cmd>. "
+                "Incident: 2026-12-31 a build folder in /tmp took 32 GB and closed the desktop for everyone.")
+H15_LANE_SUBS = {"test", "t", "build", "b", "nextest", "run", "r", "clippy", "bench"}
+
+
+def h15_lane_cargo(s, ctx):
+    """True for a cargo build, test, run or clippy typed in a lane; cargo check only when its build folder is in /tmp."""
+    if s.base != "cargo" or not (under(ctx.cwd, LANE_WT) or under(s.cwd or "", LANE_WT)):
+        return False
+    pos = h15_positionals(s.args, H15_VALUED["cargo"])
+    if not pos or pos[0] not in H15_LANE_SUBS | {"check", "c"}:
+        return False
+    if pos[0] in H15_LANE_SUBS:
+        return True
+    target = s.assigns.get("CARGO_TARGET_DIR")
+    for i, x in enumerate(s.args):
+        if x == "--target-dir" and i + 1 < len(s.args):
+            target = s.args[i + 1]
+        elif x.startswith("--target-dir="):
+            target = x.split("=", 1)[1]
+    if target is None:
+        m = re.search(r"\bCARGO_TARGET_DIR=(\S+)", ctx.cmd)
+        target = m.group(1).strip("'\";") if m else os.environ.get("CARGO_TARGET_DIR", "")
+    return bool(target) and under(resolve(target, s.cwd), "/tmp")
+
+
 def h15_scheduler_only(ctx):
     if ctx.tool != "Bash" or not host_is_desktop():
         return None
     pats = None
     for s in ctx.segs:
+        if h15_lane_cargo(s, ctx):
+            return H15_LANE_MSG % " ".join([s.exe] + s.args)[:200]
         if not h15_runner(s):
             continue
         dirs = [s.cwd, ctx.cwd]

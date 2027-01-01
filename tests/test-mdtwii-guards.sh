@@ -7,7 +7,7 @@
 # Run: bash tests/test-mdtwii-guards.sh
 set -uo pipefail
 
-REPO_ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
+REPO_ROOT="${MDTWII_TEST_REPO:-$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)}"
 HOOK_DIR="${MDTWII_TEST_HOOK_DIR:-$REPO_ROOT/.claude/hooks}"
 PRE="$HOOK_DIR/cfn-mdtwii-pre-guard.sh"
 POST="$HOOK_DIR/cfn-mdtwii-post-check.sh"
@@ -458,6 +458,43 @@ unset MDTWII_TEST_SCOPE_FILE
 unset MDTWII_TEST_SCOPE_EXTRA
 prebash "npm test" "$H15EXTRA"
 allows "H15: extra scope unset allows"
+
+# ---- H15 in a lane's worktree (2026-12-31: 32 GB in /tmp closed the desktop)
+export MDTWII_LANE_WT="$WORK/lanes"; LANE="$MDTWII_LANE_WT/some-lane"; mkdir -p "$LANE"
+prebash "cd /tmp/x/src1; CARGO_TARGET_DIR=/tmp/x/tgt CARGO_NET_OFFLINE=true nice -n 10 cargo test -j8 -p m2-core-ffi" "$LANE"
+blocks "H15: lane's cargo test into /tmp blocked, behind nice -n 10 and a cd" "H15"
+[[ "$ERR" == *"lane-broker submit"* ]] && ok "H15: lane message names the broker" || bad "H15: lane message ('${ERR:0:200}')"
+for verb in "build" "run --release --example autoplay" "clippy -p x" "nextest run" "t -p x"; do
+  prebash "nice -n 10 cargo $verb" "$LANE"
+  blocks "H15: lane's cargo $verb blocked" "H15"
+done
+prebash "bash -c 'cargo build'" "$LANE"
+blocks "H15: lane's bash -c cargo build blocked" "H15"
+prebash "CARGO_TARGET_DIR=/tmp/x/tgt nice -n 10 cargo check -p x" "$LANE"
+blocks "H15: lane's cargo check into /tmp blocked" "H15"
+prebash "nice -n 10 env CARGO_BUILD_JOBS=8 cargo check -p x" "$LANE"
+allows "H15: lane's cargo check in its own folder allowed"
+prebash "cargo metadata --no-deps" "$LANE"
+allows "H15: lane's cargo metadata allowed"
+prebash "tools/m2 test lane-broker submit j --package x" "$LANE"
+allows "H15: lane's broker submit allowed"
+prebash "bash tools/dev/desktop-lane-test.sh j abc1234 -- bash -c 'cargo test -p x; cargo test -p y'" "$LANE"
+allows "H15: desktop-lane-test.sh with an inner bash -c allowed"
+prebash "python3 tools/burst/rented_test.py --sha abc --kind lane -- cargo test -p x" "$LANE"
+allows "H15: rented_test.py allowed"
+prebash "grep -n 'cargo test' tools/fleet/lane_broker.py" "$LANE"
+allows "H15: the words cargo test in a search allowed"
+prebash "nice -n 10 cargo test -p x" "$MDTWII_MAIN"
+blocks "H15: nice -n 10 cargo test in main blocked" "H15"
+prebash "bash -euo pipefail -c 'cargo test -p x'" "$LANE"
+blocks "H15: bash -euo pipefail -c cargo test in a lane blocked" "H15"
+prebash "bash -o pipefail -c 'cargo test -p x'" "$WT"
+blocks "H15: bash -o pipefail -c cargo test in a desk worktree blocked" "H15"
+prebash "bash -euo pipefail -c 'git checkout -b foo'" "$MDTWII_MAIN"
+blocks "H5: bash -euo pipefail -c git checkout -b in main blocked" "H5"
+prebash "bash -o pipefail tools/dev/desktop-lane-test.sh j abc1234 -- bash -c 'cargo test -p x'" "$LANE"
+allows "H15: bash -o pipefail desktop-lane-test.sh allowed"
+unset MDTWII_LANE_WT
 
 # ---- H11 shellcheck SC2115 blocking + unchecked rm -rf "$VAR/..."
 export CFN_POST_EDIT_STATE_DIR="$WORK/state"
