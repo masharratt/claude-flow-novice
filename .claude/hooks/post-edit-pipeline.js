@@ -19,7 +19,8 @@
  */
 
 import { spawnSync } from 'child_process';
-import { existsSync, readFileSync, appendFileSync, mkdirSync, realpathSync } from 'fs';
+import { existsSync, readFileSync, appendFileSync, mkdirSync, realpathSync, writeFileSync, unlinkSync, readdirSync, statSync } from 'fs';
+import { createHash } from 'crypto';
 import { dirname, extname, resolve } from 'path';
 import { fileURLToPath } from 'url';
 
@@ -836,6 +837,65 @@ if (ext === '.sh' || ext === '.bash') {
 // The CFN_HOOK_CARGO_BIN env seam (default 'cargo') is the test injection
 // point: tests/test-hook-pipeline-validators.sh analog for cargo points it
 // at a fake cargo script, so CI machines without rustup still pass.
+//
+// Set by cfn-post-edit-check-hook.sh (unset = a plain 180 s check, no pauses):
+//   CFN_HOOK_CARGO_DEADLINE   seconds after pipeline start at which cargo is
+//     stopped, so the final result (with the secret scan) is still written
+//     before the hook's own limit ends this process.
+//   CFN_HOOK_CARGO_STATE_DIR  one small file per crate: cut-offs in a row, pause
+//     end, last time a setup problem was told.
+// Pause numbers come from a replay of 8,573 MDTWII checks (2026-12-31): 2
+// cut-offs then 10 min skips 67% of the cut-offs and 17% of the real errors.
+// Tests: tests/test-hook-cargo-trim.sh
+
+const CARGO_CUTS_BEFORE_PAUSE = 2;
+const CARGO_PAUSE_MS = 10 * 60 * 1000;
+const CARGO_SETUP_REPEAT_MS = 30 * 60 * 1000;
+const CARGO_STATE_KEEP_MS = 24 * 60 * 60 * 1000;
+const CARGO_STATE_DIR = process.env.CFN_HOOK_CARGO_STATE_DIR || '';
+
+function cargoStateFile(crateRoot) {
+  return resolve(CARGO_STATE_DIR, `${createHash('sha1').update(crateRoot).digest('hex')}.json`);
+}
+
+function readCargoState(crateRoot) {
+  const empty = { cuts: 0, until: 0, told: 0 };
+  if (!CARGO_STATE_DIR) return empty;
+  try {
+    return { ...empty, ...JSON.parse(readFileSync(cargoStateFile(crateRoot), 'utf-8')) };
+  } catch {
+    return empty; // no file yet, or a half-written one: check as usual
+  }
+}
+
+// Saves the crate's state; null removes it. A failure only costs the pause.
+function saveCargoState(crateRoot, state) {
+  if (!CARGO_STATE_DIR) return;
+  try {
+    if (!state) {
+      if (existsSync(cargoStateFile(crateRoot))) unlinkSync(cargoStateFile(crateRoot));
+      return;
+    }
+    mkdirSync(CARGO_STATE_DIR, { recursive: true });
+    writeFileSync(cargoStateFile(crateRoot), JSON.stringify(state));
+    for (const name of readdirSync(CARGO_STATE_DIR)) {
+      const old = resolve(CARGO_STATE_DIR, name);
+      if (name.endsWith('.json') && Date.now() - statSync(old).mtimeMs > CARGO_STATE_KEEP_MS) unlinkSync(old);
+    }
+  } catch (error) {
+    log('DEBUG', 'cargo check state not saved', { error: error.message });
+  }
+}
+
+// Why a failed cargo run says nothing about the code: 'guard' (MDTWII's
+// sched-guard refused it), 'setup' (the project could not be loaded), or null
+// (a compile error or anything unknown: reported as before).
+function cargoNonCodeFailure(output) {
+  if (/\.rs:\d+:\d+: error/.test(output)) return null;
+  if (/^sched-guard: /m.test(output)) return 'guard';
+  if (/^error: failed to (load|parse) manifest/m.test(output)) return 'setup';
+  return null;
+}
 
 if (ext === '.rs') {
   log('VALIDATING', 'Running cargo check');
@@ -904,7 +964,22 @@ if (ext === '.rs') {
         reason: 'not in a cargo crate',
         errors: []
       };
+    } else if (Date.now() < readCargoState(crateRoot).until) {
+      log('CARGO_CHECK_SKIPPED', 'cargo check paused after repeated cut-offs', {
+        passed: null,
+        skipped: true,
+        reason: 'paused after repeated cut-offs',
+        crateRoot
+      });
+      results.cargoCheck = {
+        available: true,
+        skipped: true,
+        passed: null,
+        reason: 'paused after repeated cut-offs',
+        errors: []
+      };
     } else {
+      const cargoState = readCargoState(crateRoot);
       // Run cargo check in the crate root with a timeout so a stuck build
       // cannot hang the hook. --quiet keeps the no-finding case silent.
       // --message-format=short gives one compact line per error, mirroring
@@ -917,7 +992,13 @@ if (ext === '.rs') {
       const capJobs = parseInt(process.env.CFN_HOOK_CARGO_JOBS || '2', 10) || 2;
       const callerJobs = parseInt(process.env.CARGO_BUILD_JOBS || '', 10);
       const cargoJobs = callerJobs > 0 && callerJobs < capJobs ? callerJobs : capJobs;
-      const cargoRun = spawnSync('nice', ['-n', '10', CARGO_BIN, 'check', '--quiet', '--message-format=short'], {
+      // With a deadline, `timeout` runs cargo in its own process group and ends
+      // the group, so no compiler child outlives the cut-off.
+      const deadline = parseFloat(process.env.CFN_HOOK_CARGO_DEADLINE || '');
+      const secondsLeft = Math.max(1, Math.floor(deadline - process.uptime()));
+      const cargoArgv = ['nice', '-n', '10', CARGO_BIN, 'check', '--quiet', '--message-format=short'];
+      if (deadline > 0) cargoArgv.unshift('timeout', '-k', '1', String(secondsLeft));
+      const cargoRun = spawnSync(cargoArgv[0], cargoArgv.slice(1), {
         cwd: crateRoot,
         encoding: 'utf-8',
         timeout: 180000,
@@ -927,14 +1008,23 @@ if (ext === '.rs') {
       const cargoStatus = cargoRun.status;
       const cargoOut = (cargoRun.stdout || '').trim();
       const cargoErr = (cargoRun.stderr || '').trim();
-      // Killed on timeout: spawnSync sets status null and signal 'SIGTERM'.
+      const nonCode = cargoStatus ? cargoNonCodeFailure(`${cargoErr}\n${cargoOut}`) : null;
+      // Killed on timeout: spawnSync sets status null and signal 'SIGTERM';
+      // `timeout` exits 124, or 137 when it had to use -k.
       // Surface as a tool problem rather than a clean pass or a compile fail.
-      if (cargoRun.signal === 'SIGTERM' || cargoStatus === null) {
+      if (cargoRun.signal === 'SIGTERM' || cargoStatus === null
+        || (deadline > 0 && (cargoStatus === 124 || cargoStatus === 137))) {
+        const cuts = cargoState.cuts + 1;
+        saveCargoState(crateRoot, {
+          ...cargoState,
+          cuts,
+          until: cuts >= CARGO_CUTS_BEFORE_PAUSE ? Date.now() + CARGO_PAUSE_MS : 0
+        });
         log('WARN', 'cargo check timed out', {
           passed: null,
           skipped: true,
           reason: 'cargo check timed out',
-          timeoutMs: 180000
+          timeoutMs: deadline > 0 ? secondsLeft * 1000 : 180000
         });
         results.cargoCheck = {
           available: true,
@@ -943,7 +1033,27 @@ if (ext === '.rs') {
           reason: `cargo check timed out (signal ${cargoRun.signal || 'unknown'})`,
           errors: []
         };
+      } else if (nonCode) {
+        // The code was not checked. Say so for a setup problem, but not on every edit.
+        const line = `${cargoErr}\n${cargoOut}`.split('\n').find(l => /^(error|sched-guard): /.test(l)) || '';
+        const tell = nonCode === 'setup' && Date.now() - cargoState.told >= CARGO_SETUP_REPEAT_MS;
+        if (tell) saveCargoState(crateRoot, { ...cargoState, told: Date.now() });
+        log(tell ? 'CARGO_SETUP_PROBLEM' : 'CARGO_CHECK_SKIPPED',
+          `cargo could not check this project, so the code was not compiled: ${line.trim()}`, {
+            passed: null,
+            skipped: true,
+            reason: nonCode,
+            crateRoot
+          });
+        results.cargoCheck = {
+          available: true,
+          skipped: true,
+          passed: null,
+          reason: nonCode,
+          errors: []
+        };
       } else if (cargoStatus === 0) {
+        saveCargoState(crateRoot, null);
         results.cargoCheck = {
           available: true,
           skipped: false,
@@ -955,6 +1065,7 @@ if (ext === '.rs') {
           crateRoot
         });
       } else {
+        saveCargoState(crateRoot, null);
         // Non-zero exit: compile errors. Parse the combined short-format
         // output into individual finding lines. These ride the non-blocking
         // warning bucket (exit 10), same as shellcheck findings.

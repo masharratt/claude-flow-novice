@@ -8,7 +8,7 @@
 #   - possible secrets (security scanner)
 #   - shellcheck warning/error findings (notes and style dropped)
 #   - blocking bash-validator errors
-#   - cargo check failures
+#   - cargo check failures, and once per 30 min a project cargo cannot load
 # tsc/eslint/prettier are skipped (CFN_POST_EDIT_SKIP_JS_TOOLS=1): per-file tsc
 # lacks the project tsconfig, so its warnings were mostly false and cost ~6s.
 #
@@ -20,8 +20,9 @@
 # Silent when clean. Always exits 0 (blocking is JSON feedback, not an exit code). The pipeline runs with
 # cwd in a state dir so its .artifacts/ log never lands in the edited project.
 # Env: CFN_POST_EDIT_STATE_DIR (default ~/.claude/cfn-data/post-edit),
-#      CFN_POST_EDIT_TIMEOUT seconds (default 20).
-# Tests: tests/test-post-edit-check-hook.sh
+#      CFN_POST_EDIT_TIMEOUT seconds (default 20). The cargo check gets 4 s less, so a slow
+#      compile never costs the other findings; a crate that is cut off twice rests 10 minutes.
+# Tests: tests/test-post-edit-check-hook.sh, tests/test-hook-cargo-trim.sh
 set -uo pipefail
 
 command -v jq >/dev/null 2>&1 || exit 0
@@ -50,8 +51,12 @@ mkdir -p "$STATE" 2>/dev/null || exit 0
 OUT_FILE=$(mktemp "$STATE/run.XXXXXX" 2>/dev/null) || exit 0
 trap 'rm -f "$OUT_FILE"' EXIT
 
+LIMIT="${CFN_POST_EDIT_TIMEOUT:-20}"
+[[ "$LIMIT" =~ ^[0-9]+$ ]] || LIMIT=20
+CARGO_DEADLINE=$((LIMIT > 5 ? LIMIT - 4 : 1))
 (cd "$STATE" && CFN_POST_EDIT_SKIP_JS_TOOLS=1 \
-  timeout "${CFN_POST_EDIT_TIMEOUT:-20}" node "$PIPELINE" "$FILE" >"$OUT_FILE" 2>/dev/null) || true
+  CFN_HOOK_CARGO_DEADLINE="$CARGO_DEADLINE" CFN_HOOK_CARGO_STATE_DIR="$STATE/cargo-pause" \
+  timeout "$LIMIT" node "$PIPELINE" "$FILE" >"$OUT_FILE" 2>/dev/null) || true
 
 # shellcheck disable=SC2016  # the python source is single-quoted on purpose
 python3 -c '
@@ -104,7 +109,7 @@ for line in lines:
     except Exception:
         continue
     st = d.get("status")
-    if st in ("VALIDATOR_ERROR", "CARGO_CHECK_FAIL"):
+    if st in ("VALIDATOR_ERROR", "CARGO_CHECK_FAIL", "CARGO_SETUP_PROBLEM"):
         items.append((st + ": " + str(d.get("message") or ""))[:200])
     sec = d.get("security")
     if isinstance(sec, dict) and sec.get("passed") is False:
