@@ -104,6 +104,27 @@ grep -q -- '--settings' <<<"$OUT" && bad "agy lane got claude --settings" || ok 
 OUT=$(cd "$TD" && env HOME="$TD/home" PATH="$TD/bin:$PATH" "$EXE" spawn gdry2 --engine gemini-carbon --cwd "$TD" --dry-run --socket "$SOCK" 2>&1) || true
 case "$OUT" in *"agy --model gemini-4-carbon-high --dangerously-skip-permissions"*) ok "carbon dry-run args" ;; *) bad "carbon dry-run: ${OUT:0:300}" ;; esac
 
+# 4b. a gemini lane gets a worker outbox like a claude lane (2027-01-02: MDTWII's
+#     lane broker refused three lanes that had no TMUX_AGENTS_OUTBOX)
+OUT=$(cd "$TD" && env HOME="$TD/home" PATH="$TD/bin:$PATH" TMUX_AGENTS_OUTBOX_ROOT="$TD/out" "$EXE" spawn gbox --engine gemini-neon --cwd "$TD" --dry-run --socket "$SOCK" 2>&1) || true
+case "$OUT" in *"TMUX_AGENTS_OUTBOX=$TD/out/$SOCK/gbox"*) ok "dry-run names the lane's outbox" ;; *) bad "dry-run has no outbox: ${OUT:0:300}" ;; esac
+case "$OUT" in *"claude worker"*) bad "dry-run calls an agy lane a claude worker" ;; *) ok "dry-run does not call it a claude worker" ;; esac
+[ ! -e "$TD/out/$SOCK/gbox" ] && ok "dry-run makes no folder" || bad "dry-run made the outbox folder"
+mkdir -p "$TD/livebin"
+cat > "$TD/livebin/agy" <<'EOF'
+#!/bin/sh
+printf 'ok\n' > "$TMUX_AGENTS_OUTBOX/seen"
+echo "Antigravity CLI 1.5.25"
+exec sleep 60
+EOF
+chmod +x "$TD/livebin/agy"
+LOUT=$(cd "$TD" && env HOME="$TD/home" PATH="$TD/livebin:$PATH" TMUX_AGENTS_OUTBOX_ROOT="$TD/out" "$EXE" spawn gboxl --engine gemini-neon --cwd "$TD" --socket "$SOCK" 2>&1) || true
+for _ in $(seq 1 20); do [ -e "$TD/out/$SOCK/gboxl/seen" ] && break; sleep 0.25; done
+[ -e "$TD/out/$SOCK/gboxl/seen" ] && ok "spawned lane writes into its outbox" || bad "spawned lane has no outbox: ${LOUT:0:400}"
+[ "$(stat -c %a "$TD/out/$SOCK/gboxl" 2>/dev/null || stat -f %Lp "$TD/out/$SOCK/gboxl" 2>/dev/null)" = 700 ] && ok "outbox is mode 700" || bad "outbox is not mode 700"
+case "$LOUT" in *"sandbox=none outbox=$TD/out/$SOCK/gboxl"*) ok "spawn note: no sandbox, outbox named" ;; *) bad "spawn note: ${LOUT:0:400}" ;; esac
+tmux -L "$SOCK" kill-session -t gboxl 2>/dev/null || true
+
 # 5. binary lookup: agy only in ~/.local/bin (not on PATH) is found there
 NOAGY_PATH=$(printf '%s' "$PATH" | tr ':' '\n' | while IFS= read -r d; do [ -x "$d/agy" ] || printf '%s:' "$d"; done)
 NOAGY_PATH=${NOAGY_PATH%:}

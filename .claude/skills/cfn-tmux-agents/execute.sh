@@ -310,6 +310,11 @@ cmd_spawn() {
     # Single-quoted on purpose: every path in it passed cfn_sandbox_safe_path
     # (no quote, backslash or space), so the JSON stays readable in dry-run.
     sbx_q=" --settings '$sbx_settings'"
+  elif [ "$bin_kind" = agy ] && [ "$fenced" = 0 ]; then
+    # Gemini lanes have no CFN sandbox but do get a worker outbox: MDTWII's lane
+    # broker knows a lane by TMUX_AGENTS_OUTBOX (it refused three, 2027-01-02).
+    _TA_SBX_ON=0
+    outbox=$(_ta_sandbox_outbox "$TA_SOCK" "$name")
   fi
 
   _ta_zai_token_prefill
@@ -432,7 +437,8 @@ cmd_spawn() {
     # Literal values may ride -e; secret ($SOURCE_VAR) values never print:
     # the pane reads them with a silent prompt.
     cfn_spawn_env_secret_notes "$set_raw"
-    [ -z "$outbox" ] || echo "# claude worker sandbox $([ "$_TA_SBX_ON" = 1 ] && echo on || echo OFF); outbox $outbox (mkdir -m 700 it; the pane needs TMUX_AGENTS_OUTBOX=$outbox)"
+    [ -z "$outbox" ] || [ "$bin_kind" != agy ] || echo "# gemini worker, no sandbox; outbox $outbox (mkdir -m 700 it; the pane needs TMUX_AGENTS_OUTBOX=$outbox)"
+    [ -z "$outbox" ] || [ "$bin_kind" = agy ] || echo "# claude worker sandbox $([ "$_TA_SBX_ON" = 1 ] && echo on || echo OFF); outbox $outbox (mkdir -m 700 it; the pane needs TMUX_AGENTS_OUTBOX=$outbox)"
     [ -z "$sbx_q" ] || [ "$fenced" = 0 ] || echo "# claude worker inside zai-fence: Claude's Bash sandbox off (the fence confines it), Edit/Write deny rules on, no outbox"
     [ "$engine" != glm-full ] || echo "# glm-full: z.ai claude with NO zai-fence and Claude's Bash sandbox off; Edit/Write deny rules on"
     echo "tmux -L $TA_SOCK new-session -d -s $name -c $cwd$(cfn_spawn_env_literal_flags "$set_raw")"
@@ -596,6 +602,7 @@ cmd_spawn() {
   tmux -L "$TA_SOCK" set-option -w -t "$(_ta_tgt "$name")" remain-on-exit off 2>/dev/null || true
   local sbx_note=""
   [ -z "$outbox" ] || sbx_note=" sandbox=$([ "$_TA_SBX_ON" = 1 ] && echo on || echo OFF) outbox=$outbox"
+  [ -z "$outbox" ] || [ "$bin_kind" != agy ] || sbx_note=" sandbox=none outbox=$outbox"
   [ -z "$sbx_q" ] || [ "$fenced" = 0 ] || sbx_note=" sandbox=fence"
   [ "$engine" != glm-full ] || sbx_note+=" fence=none"
   echo "spawned $name engine=$engine cwd=$cwd$sbx_note banner=\"$banner_line\""

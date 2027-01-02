@@ -180,7 +180,7 @@ fence with one "zai-fence: masked" note; it no longer refuses the launch.
 
 ### gemini-neon / gemini-carbon: Gemini via the Antigravity CLI (2026-12-07)
 
-- `--engine gemini-neon` runs `agy --model gemini-4-neon-high --dangerously-skip-permissions`; `gemini-carbon` the same with `gemini-4-carbon-high`. Full autonomy, no CFN sandbox (like `codex-render`): pick it on purpose.
+- `--engine gemini-neon` runs `agy --model gemini-4-neon-high --dangerously-skip-permissions`; `gemini-carbon` the same with `gemini-4-carbon-high`. Full autonomy, no CFN sandbox (like `codex-render`): pick it on purpose. The lane gets a worker outbox (`TMUX_AGENTS_OUTBOX`, mode 700) like a claude lane.
 - Sign-in: run `agy` once per machine with your own personal Google account (Google AI Ultra). Never copy agy credentials between machines; run only the official `agy` binary and never proxy it as a model backend.
 - Billing stays on the subscription: the pane unsets `GEMINI_API_KEY`, `AGY_ADC_AUTH`, `GOOGLE_GEMINI_BASE_URL`, `GOOGLE_CLOUD_QUOTA_PROJECT`, plus the same data-system and other-provider keys as glm.
 - `agy` is looked up on PATH, then `~/.local/bin`; missing, spawn refuses (66) naming it. Trust prompt ("Do you trust the contents of this project?") gets Enter; banner `Antigravity CLI`; busy footer `esc to cancel` counts as working for `watch` and the prompt landing check.
